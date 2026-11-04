@@ -1,215 +1,39 @@
-"""
-Turbine stage (stator + rotor) with explicit core mass flow and cooling inputs.
-Annulus dimensions are dynamically scaled to satisfy continuity for the given mdot.
-Mixing of cooling flow is incorporated into total temperatures and rothalpy.
-"""
 import math
 import cantera as ct
 
-
-# TODO: Recalculate gas properties to static quantities (now calculated from total, which is a no no)
-# AND recalculate them at each station
-
-# ----------------------------------------------------------------------------
-# Inputs & Boundary Conditions
-# ----------------------------------------------------------------------------
-P01 = 20e5                 # [Pa]  (20 bar)
-T01 = 1850.0               # [K]
-P01_P3 = 4.1               # [-]
-P3 = P01 / P01_P3
-rpm = 22000.0              # [RPM]
-
-gas = ct.Solution('air.yaml')
-gas.TP = T01, P01
-gamma = gas.cp_mass / gas.cv_mass
-cp = gas.cp_mass
-R = 287.05
-k = (gamma - 1.0) / gamma  # isentropic exponent (gamma-1)/gamma
-
-# Mass Flow Inputs [kg/s]
-m_cool_stator = 0.054 * 30        # Coolant injected at stator row
-m_cool_rotor = 0.046 * 30         # Coolant injected at rotor row
-mdot_core = 30.0 - m_cool_stator - m_cool_rotor           # Core mainstream mass flow rate
-T_cool = 750.0             # [K] Coolant supply total temperature
-
-# Base Geometry Templates (will be scaled to match mdot)        stator    rotor
-r_mean_s, r_mean_r = 0.25, 0.26            # [m] mean radius
-S = 30 / 85                          # [-] hub-to-tip ratio
-h_s, h_r = S * r_mean_s, S * r_mean_r                    # [m] blade height
-D_hub_base_s, D_hub_base_r = 2 * r_mean_s - h_s, 2 * r_mean_r - h_r            # [m]
-D_tip_base_s, D_tip_base_r = 2 * r_mean_s + h_s, 2 * r_mean_r + h_r            # [m]
-
-alpha1 = 0.0                             # [deg] stator inlet (axial)
-alpha2 = 75.0                            # [deg] stator exit flow angle
-beta3 = -65.0                            # [deg] rotor exit relative flow angle
-a2r = math.radians(alpha2)
-b3r = math.radians(beta3)
-xi_stator = 3 / 100.0                  # [-] kinetic energy loss coeff., stator
-xi_rotor = 7 / 100.0                   # [-] kinetic energy loss coeff., rotor
-
-TOL = 1e-5                 # [kg/s] tolerance on residual check
-MAX_ITER = 100
-
-omega = rpm * 2.0 * math.pi / 60.0          # [rad/s]
+# ---------------- Gas model (Cantera, air) ----------------
+_gas = ct.Solution('air.yaml')
+R_AIR = 287.05   # [J/kg/K]
 
 
-def solve_stage(P2):
-    """
-    Evaluates stations 2 and 3 for a guessed P2 [Pa] given fixed mdot inputs.
-    Scales annulus areas to satisfy stator and rotor mass flow targets.
-    """
-    d = {}
-
-    # Target mass flows at each station accounting for cooling injection
-    mdot_2_target = mdot_core + m_cool_stator
-    mdot_3_target = mdot_core + m_cool_stator + m_cool_rotor
-
-    # ------------------------------ Station 2 -------------------------------
-    # Initial property evaluation at stator exit
-    P2_is = P2
-    r = 1.0 - (1.0 - (P2 / P01) ** k) / (1.0 - (P3 / P01) ** k)   # degree of reaction
-
-    # Stator Total Temperature with cooling mixing effect
-    # Energy balance: mdot_core*cp*T01 + m_cool*cp*T_cool = mdot_2*cp*T02
-    T02 = (mdot_core * T01 + m_cool_stator * T_cool) / mdot_2_target
-    T02_is = T02
-    P02_is = P01
-
-    T2_is = T02 * (P2_is / P02_is) ** k
-    V2_is = math.sqrt(2.0 * cp * (T02 - T2_is))
-    V2 = math.sqrt(V2_is ** 2 * (1.0 - xi_stator))
-    T2 = T02 - V2 ** 2 / (2.0 * cp)
-    P02 = P2 * (T02 / T2) ** (1.0 / k)
-
-    # Base Area & Scaling to match mdot_2_target
-    rho2 = P2 / (R * T2)
-    A2_base = math.pi / 4.0 * (D_tip_base_s ** 2 - D_hub_base_s ** 2)
-    m2_unscaled = rho2 * A2_base * V2 * math.cos(a2r)
-    
-    # Scale factor for stator annulus to match input mass flow exactly
-    scale_s = mdot_2_target / m2_unscaled
-    D_hub_s = math.sqrt(D_tip_base_s**2 - scale_s * (D_tip_base_s**2 - D_hub_base_s**2)) # Approximate radial scaling or scale diameters uniformly:
-    # Simpler uniform radial scaling factor for diameters:
-    rad_scale_s = math.sqrt(scale_s)
-    D_hub_s = D_hub_base_s * rad_scale_s
-    D_tip_s = D_tip_base_s * rad_scale_s
-    A2 = math.pi / 4.0 * (D_tip_s ** 2 - D_hub_s ** 2)
-    
-    R2 = 0.5 * (D_tip_s + D_hub_s) / 2.0
-    U2 = omega * R2
-
-    # Velocity triangle at Station 2
-    W2 = math.sqrt((V2 * math.cos(a2r)) ** 2 + (V2 * math.sin(a2r) - U2) ** 2)
-    a2 = math.sqrt(gamma * R * T2)
-    M2 = V2 / a2
-    M2R = W2 / a2
-    beta2 = math.atan2(V2*math.sin(alpha2) - U2, V2*math.cos(alpha2))
-
-    T02R = T2 + W2 ** 2 / (2.0 * cp)
-    P02R = P2 * (T02R / T2) ** (1.0 / k)
-
-    # Isentropic-state totals
-    W2_is = math.sqrt((V2_is * math.cos(a2r)) ** 2 + (V2_is * math.sin(a2r) - U2) ** 2)
-    T02R_is = T2_is + W2_is ** 2 / (2.0 * cp)
-    P02R_is = P2_is * (T02R_is / T2_is) ** (1.0 / k)
-
-    # ------------------------------ Station 3 -------------------------------
-    P3_is = P3
-
-    # Rotor inlet relative total temperature mixed with rotor coolant
-    T02R_mixed = (mdot_2_target * T02R + m_cool_rotor * T_cool) / mdot_3_target
-
-    # Conservation of rothalpy with mixed state
-    # U2 and U3 depend on radii; let's establish Station 3 scaled diameters first or estimate U3
-    rad_scale_r = rad_scale_s  # Maintain similar hub-to-tip ratio initially
-    D_hub_r = D_hub_base_r * rad_scale_r
-    D_tip_r = D_tip_base_r * rad_scale_r
-    R3 = 0.5 * (D_tip_r + D_hub_r) / 2.0
-    U3 = omega * R3
-
-    T03R = T02R_mixed - (U2 ** 2 - U3 ** 2) / (2.0 * cp)
-
-    T3_is = T2 * (P3_is / P2) ** k
-    T03R_is = T03R
-    W3_is = math.sqrt(2.0 * cp * (T03R_is - T3_is))
-    W3 = math.sqrt(W3_is ** 2 * (1.0 - xi_rotor))
-    T3 = T03R - W3 ** 2 / (2.0 * cp)
-    P03R = P3 * (T03R / T3) ** (1.0 / k)
-    P03R_is = P3_is * (T03R_is / T3_is) ** (1.0 / k)
-
-    # Velocity triangle at Station 3
-    Vx3 = W3 * math.cos(math.radians(beta3))
-    Wt3 = W3 * math.sin(math.radians(beta3))
-    Vt3 = Wt3 + U3
-    V3 = math.hypot(Vx3, Vt3)
-    alpha3 = math.atan2(Vt3, Vx3)
-
-    a3 = math.sqrt(gamma * R * T3)
-    M3 = V3 / a3
-    M3R = W3 / a3
-
-    T03 = T3 + V3 ** 2 / (2.0 * cp)
-    P03 = P3 * (T03 / T3) ** (1.0 / k)
-
-    # Check rotor mass flow and scale rotor area precisely to match mdot_3_target
-    rho3 = P3 / (R * T3)
-    A3_base = math.pi / 4.0 * (D_tip_base_r ** 2 - D_hub_base_r ** 2)
-    m3_unscaled = rho3 * A3_base * V3 * math.cos(alpha3)
-    scale_r = mdot_3_target / m3_unscaled
-    rad_scale_r = math.sqrt(scale_r)
-    D_hub_r = D_hub_base_r * rad_scale_r
-    D_tip_r = D_tip_base_r * rad_scale_r
-    A3 = math.pi / 4.0 * (D_tip_r ** 2 - D_hub_r ** 2)
-
-    # Isentropic-state absolute total
-    V3_is = math.sqrt((W3_is * math.cos(b3r)) ** 2 + (W3_is * math.sin(b3r) - U3) ** 2)
-    T03_is = T3_is + V3_is ** 2 / (2.0 * cp)
-    P03_is = P3_is * (T03_is / T3_is) ** (1.0 / k)
-
-    H_in = (mdot_core * cp * T01) + (m_cool_stator * cp * T_cool) + (m_cool_rotor * cp * T_cool)
-    H_out = mdot_3_target * cp * T03
-    W_dot_shaft = H_in - H_out
-    work_per_core_kg = W_dot_shaft / mdot_core
-    work_per_total_kg = W_dot_shaft / mdot_3_target
-
-    d.update(dict(
-        r=r, P2=P2, P3=P3, rho2=rho2, rho3=rho3, 
-        m2=mdot_2_target, m3=mdot_3_target,
-        R2=R2, R3=R3, A2=A2, A3=A3,
-        D_hub_s=D_hub_s, D_tip_s=D_tip_s, D_hub_r=D_hub_r, D_tip_r=D_tip_r,
-        # temperatures
-        T2=T2, T3=T3, T2_is=T2_is, T3_is=T3_is,
-        T02_is=T02_is, T03_is=T03_is, T02R_is=T02R_is, T03R_is=T03R_is,
-        T02=T02, T03=T03, T02R=T02R, T03R=T03R,
-        # pressures
-        P2_is=P2_is, P3_is=P3_is,
-        P02_is=P02_is, P03_is=P03_is, P02R_is=P02R_is, P03R_is=P03R_is,
-        P02=P02, P03=P03, P02R=P02R, P03R=P03R,
-        # velocity triangles
-        U2=U2, U3=U3, V2=V2, V3=V3, W2=W2, W3=W3,
-        M2=M2, M3=M3, M2R=M2R, M3R=M3R,
-        alpha2=math.degrees(a2r), alpha3=math.degrees(alpha3),
-        beta2=math.degrees(beta2), beta3=beta3,
-        W_dot_shaft=W_dot_shaft,
-        work_per_core_kg=work_per_core_kg,
-        work_per_total_kg=work_per_total_kg
-    ))
-    return d
+def get_air_props(T, P):
+    _gas.TP = T, P
+    cp = _gas.cp_mass
+    gamma = cp / _gas.cv_mass
+    k = (gamma - 1.0) / gamma
+    return gamma, cp, k
 
 
-def stage_residual(P2):
-    """
-    With fixed core and cooling mass flows explicitly satisfied via area scaling,
-    we can use this function to iterate P2 until specific thermodynamic or 
-    matching criteria are met (or kept as a placeholder matching loop).
-    """
-    s = solve_stage(P2)
-    # Since area scales to match mdot exactly, residual can target a specific 
-    # exit condition or pressure ratio check. For demo, we return 0 or pressure constraint.
-    return 0.0
+def mix_total_temperature(m_a, T_a, m_b, T_b, P):
+    # Enthalpy-based mixing (handles cp varying with T)
+    _gas.TP = T_a, P
+    h_a = _gas.enthalpy_mass
+    _gas.TP = T_b, P
+    h_b = _gas.enthalpy_mass
+    _gas.HP = (m_a * h_a + m_b * h_b) / (m_a + m_b), P
+    return _gas.T
 
 
-def bisection(f, a, b, tol=TOL, max_iter=MAX_ITER):
+def stagnation_state(T, P, V, n_iter=5):
+    # Total T and P of a static state (T, P) moving at speed V; cp, k at the mean temperature
+    T0 = T + V ** 2 / (2.0 * get_air_props(T, P)[1])
+    for _ in range(n_iter):
+        _, cp_m, k_m = get_air_props(0.5 * (T + T0), P)
+        T0 = T + V ** 2 / (2.0 * cp_m)
+    return T0, P * (T0 / T) ** (1.0 / k_m)
+
+
+def bisection(f, a, b, tol=1e-5, max_iter=100):
     fa, fb = f(a), f(b)
     if fa * fb > 0:
         raise ValueError(f"No sign change in [{a/1e5:.3f}, {b/1e5:.3f}] bar: "
@@ -226,19 +50,261 @@ def bisection(f, a, b, tol=TOL, max_iter=MAX_ITER):
     return c, fc, max_iter
 
 
-if __name__ == "__main__":
-    P3 = P01 / P01_P3
-    # Evaluate stage performance directly for a chosen stator exit static pressure P2
-    P2_guess = 0.5 * (P01 + P3)
-    sol = solve_stage(P2_guess)
+def meanline_1D(
+    # --- Boundary Conditions ---
+    T01 = 1850.0,                  # [K] Turbine inlet total temperature
+    P01 = 20e5,                    # [Pa] Turbine inlet total pressure
+    P01_P3 = 4.1,                  # [-] Total-to-static pressure ratio
+    mdot = 30.0,                   # [kg/s] Main flow at vane inlet (target, checked against result)
+    rpm = 18000.0,                 # [RPM] Rotational speed
 
-    print(f"--- Turbine Stage Performance with Core mdot = {mdot_core} kg/s ---")
-    print(f"Stator Coolant Flow: {m_cool_stator} kg/s | Rotor Coolant Flow: {m_cool_rotor} kg/s")
-    print(f"Station 2 Mass Flow (Core + Stator Cool): {sol['m2']:.3f} kg/s")
-    print(f"Station 3 Mass Flow (Total): {sol['m3']:.3f} kg/s")
-    print(f"Scaled Stator Annulus Area A2: {sol['A2']:.4f} m^2 (Hub: {sol['D_hub_s']:.3f}m, Tip: {sol['D_tip_s']:.3f}m)")
-    print(f"Scaled Rotor Annulus Area A3:  {sol['A3']:.4f} m^2 (Hub: {sol['D_hub_r']:.3f}m, Tip: {sol['D_tip_r']:.3f}m)")
-    print(f"Mixed Stator Exit Total Temp T02: {sol['T02']:.2f} K")
-    print(f"Net Shaft Power Output:          {sol['W_dot_shaft'] / 1e6:.2f} MW")
-    print(f"Specific Work (per kg of core):  {sol['work_per_core_kg'] / 1e3:.2f} kJ/kg")
-    print(f"Specific Work (per kg of total): {sol['work_per_total_kg'] / 1e3:.2f} kJ/kg")
+    # --- Geometry [m] (stator exit = station 2, rotor exit = station 3) ---
+    r_hub_2 = 0.2230,
+    r_tip_2 = 0.2823,
+    r_hub_3 = None,                # defaults to station 2 values
+    r_tip_3 = None,
+
+    # --- Flow angles & losses ---
+    alpha2 = 75.0,                 # [deg] Stator exit absolute flow angle
+    beta3 = -65.0,                 # [deg] Rotor exit relative flow angle
+    xi_stator = 3 / 100.0,         # [-] Kinetic energy loss coefficient, stator
+    xi_rotor = 7 / 100.0,          # [-] Kinetic energy loss coefficient, rotor
+
+    # --- Cooling (fractions of mdot, injected in addition to mdot) ---
+    cool_frac_stator = 0.054,
+    cool_frac_rotor = 0.046,
+    T_cool = 750.0,                # [K] Coolant total temperature
+    P_cool = 21e5,                 # [Pa] Coolant total pressure
+
+    # --- Numerics ---
+    n_prop_iter = 5,               # [-] Mean-temperature property iterations
+    TOL = 1e-5,                    # [kg/s] Tolerance on continuity residual
+    MAX_ITER = 100,
+    verbose = True
+):
+    """
+    Single-stage meanline analysis (stator + rotor) following the HW1 procedure.
+    Geometry is fixed; P2 is found by bisection so that continuity is satisfied
+    between station 2 and station 3. The vane-inlet mass flow is a result, not an input.
+    """
+    if r_hub_3 is None:
+        r_hub_3 = r_hub_2
+    if r_tip_3 is None:
+        r_tip_3 = r_tip_2
+
+    # ---------------- Inputs to derived quantities ----------------
+    P3 = P01 / P01_P3
+    omega = rpm * 2.0 * math.pi / 60.0
+    a2r = math.radians(alpha2)
+    b3r = math.radians(beta3)
+
+    m_cool_stator = cool_frac_stator * mdot
+    m_cool_rotor = cool_frac_rotor * mdot
+
+    A2 = math.pi * (r_tip_2 ** 2 - r_hub_2 ** 2)
+    A3 = math.pi * (r_tip_3 ** 2 - r_hub_3 ** 2)
+    R2 = 0.5 * (r_tip_2 + r_hub_2)
+    R3 = 0.5 * (r_tip_3 + r_hub_3)
+    U2 = omega * R2
+    U3 = omega * R3
+
+    # ---------------- Station 1 and stator coolant mixing ----------------
+    T02 = mix_total_temperature(mdot, T01, m_cool_stator, T_cool, P01)
+    T02_is = T02
+    P02_is = P01
+
+    def solve_stage(P2):
+        d = {}
+
+        # ---------------- Station 2 (stator exit) ----------------
+        P2_is = P2
+        T2 = T02 * (P2 / P02_is) ** get_air_props(T02, P01)[2]
+        for _ in range(n_prop_iter):
+            _, cp_m, k_m = get_air_props(0.5 * (T02 + T2), P2)
+            T2_is = T02 * (P2_is / P02_is) ** k_m
+            V2_is = math.sqrt(2.0 * cp_m * (T02 - T2_is))
+            V2 = math.sqrt(V2_is ** 2 * (1.0 - xi_stator))
+            T2 = T02 - V2 ** 2 / (2.0 * cp_m)
+        P02 = P2 * (T02 / T2) ** (1.0 / k_m)
+
+        # Velocity triangle
+        W2 = math.sqrt((V2 * math.cos(a2r)) ** 2 + (V2 * math.sin(a2r) - U2) ** 2)
+        gamma2 = get_air_props(T2, P2)[0]
+        a2 = math.sqrt(gamma2 * R_AIR * T2)
+        M2 = V2 / a2
+        M2R = W2 / a2
+        beta2 = math.atan2(V2 * math.sin(a2r) - U2, V2 * math.cos(a2r))
+
+        T02R, P02R = stagnation_state(T2, P2, W2, n_prop_iter)
+
+        # Isentropic-state totals
+        W2_is = math.sqrt((V2_is * math.cos(a2r)) ** 2 + (V2_is * math.sin(a2r) - U2) ** 2)
+        T02R_is, P02R_is = stagnation_state(T2_is, P2_is, W2_is, n_prop_iter)
+
+        rho2 = P2 / (R_AIR * T2)
+        m2 = rho2 * A2 * V2 * math.cos(a2r)
+
+        # ---------------- Rotor coolant mixing ----------------
+        T02R_mixed = mix_total_temperature(m2, T02R, m_cool_rotor, T_cool, P2)
+
+        # ---------------- Station 3 (rotor exit) ----------------
+        P3_is = P3
+        T03R = T02R_mixed
+        T3_is = T2 * (P3 / P2) ** get_air_props(T2, P2)[2]
+        T3 = T3_is
+        for _ in range(n_prop_iter):
+            # Conservation of rothalpy
+            _, cp_r, _ = get_air_props(0.5 * (T02R_mixed + T03R), P3)
+            T03R = T02R_mixed - (U2 ** 2 - U3 ** 2) / (2.0 * cp_r)
+            # Rotor expansion
+            _, cp_e, k_e = get_air_props(0.5 * (T03R + T3), P3)
+            _, _, k_is = get_air_props(0.5 * (T2 + T3_is), P3)
+            T3_is = T2 * (P3_is / P2) ** k_is
+            T03R_is = T03R
+            W3_is = math.sqrt(2.0 * cp_e * (T03R_is - T3_is))
+            W3 = math.sqrt(W3_is ** 2 * (1.0 - xi_rotor))
+            T3 = T03R - W3 ** 2 / (2.0 * cp_e)
+        _, P03R = stagnation_state(T3, P3, W3, n_prop_iter)
+        _, P03R_is = stagnation_state(T3_is, P3_is, W3_is, n_prop_iter)
+
+        # Velocity triangle
+        Vx3 = W3 * math.cos(b3r)
+        Wt3 = W3 * math.sin(b3r)
+        Vt3 = Wt3 + U3
+        V3 = math.hypot(Vx3, Vt3)
+        alpha3 = math.atan2(Vt3, Vx3)
+
+        gamma3 = get_air_props(T3, P3)[0]
+        a3 = math.sqrt(gamma3 * R_AIR * T3)
+        M3 = V3 / a3
+        M3R = W3 / a3
+
+        T03, P03 = stagnation_state(T3, P3, V3, n_prop_iter)
+
+        # Isentropic-state absolute total
+        V3_is = math.sqrt((W3_is * math.cos(b3r)) ** 2 + (W3_is * math.sin(b3r) - U3) ** 2)
+        T03_is, P03_is = stagnation_state(T3_is, P3_is, V3_is, n_prop_iter)
+
+        rho3 = P3 / (R_AIR * T3)
+        m3 = rho3 * A3 * Vx3
+
+        d.update(dict(
+            P2=P2, P3=P3, rho2=rho2, rho3=rho3, m2=m2, m3=m3,
+            # temperatures
+            T2=T2, T3=T3, T2_is=T2_is, T3_is=T3_is,
+            T02_is=T02_is, T03_is=T03_is, T02R_is=T02R_is, T03R_is=T03R_is,
+            T02=T02, T03=T03, T02R=T02R, T03R=T03R, T02R_mixed=T02R_mixed,
+            # pressures
+            P2_is=P2_is, P3_is=P3_is,
+            P02_is=P02_is, P03_is=P03_is, P02R_is=P02R_is, P03R_is=P03R_is,
+            P02=P02, P03=P03, P02R=P02R, P03R=P03R,
+            # velocity triangles
+            V2=V2, V3=V3, W2=W2, W3=W3, Vx3=Vx3, Vt3=Vt3,
+            M2=M2, M3=M3, M2R=M2R, M3R=M3R,
+            alpha2=alpha2, alpha3=math.degrees(alpha3),
+            beta2=math.degrees(beta2), beta3=beta3,
+            gamma2=gamma2, gamma3=gamma3
+        ))
+        return d
+
+    def continuity_residual(P2):
+        try:
+            s = solve_stage(P2)
+        except ValueError:
+            return 1e9   # P2 so close to P01 that stator flow vanishes and the rotor cannot expand
+        return s["m3"] - s["m2"] - m_cool_rotor
+
+    # ---------------- Bisection on P2 (P3 < P2 < P01) ----------------
+    P2_low, P2_high = P3 * (1 + 1e-6), P01 * (1 - 1e-6)
+    P2_sol, err, n_iter = bisection(continuity_residual, P2_low, P2_high, TOL, MAX_ITER)
+    sol = solve_stage(P2_sol)
+
+    # ---------------- Degree of reaction (one k for the whole stage expansion) ----------------
+    k_stage = get_air_props(0.5 * (T01 + sol["T3"]), P3)[2]
+    r = 1.0 - (1.0 - (P2_sol / P01) ** k_stage) / (1.0 - (P3 / P01) ** k_stage)
+
+    # ---------------- Mass flow and work ----------------
+    mdot_calc = sol["m2"] - m_cool_stator
+    m_out = sol["m3"]
+    _gas.TP = T01, P01
+    h_main = _gas.enthalpy_mass
+    _gas.TP = T_cool, P_cool
+    h_cool = _gas.enthalpy_mass
+    _gas.TP = sol["T03"], P3
+    h_out = _gas.enthalpy_mass
+    W_dot_shaft = mdot_calc * h_main + (m_cool_stator + m_cool_rotor) * h_cool - m_out * h_out
+    w_specific = W_dot_shaft / m_out
+    w_euler = U2 * sol["V2"] * math.sin(a2r) - U3 * sol["Vt3"]
+    U_mean = 0.5 * (U2 + U3)
+    psi = w_specific / U_mean ** 2
+    phi = sol["Vx3"] / U3
+
+    # ---------------- Package Critical Outputs ----------------
+    sol.update(dict(
+        r=r, P2_sol=P2_sol, n_iter=n_iter, err=err, k_stage=k_stage,
+        U2=U2, U3=U3, A2=A2, A3=A3, R2=R2, R3=R3,
+        mdot_calc=mdot_calc, mdot_target=mdot,
+        m_cool_stator=m_cool_stator, m_cool_rotor=m_cool_rotor,
+        W_dot_shaft=W_dot_shaft, w_specific=w_specific, w_euler=w_euler,
+        psi=psi, phi=phi
+    ))
+
+    # ---------------- Print Summary Report ----------------
+    if verbose:
+        bar = 1e5
+        rows = [
+            ("P static [bar]", sol["P2"] / bar, sol["P3"] / bar, "{:.4f}"),
+            ("P total, abs [bar]", sol["P02"] / bar, sol["P03"] / bar, "{:.4f}"),
+            ("P total, rel [bar]", sol["P02R"] / bar, sol["P03R"] / bar, "{:.4f}"),
+            None,
+            ("T static [K]", sol["T2"], sol["T3"], "{:.2f}"),
+            ("T total, abs [K]", sol["T02"], sol["T03"], "{:.2f}"),
+            ("T total, rel [K]", sol["T02R"], sol["T03R"], "{:.2f}"),
+            None,
+            ("u [m/s]", U2, U3, "{:.2f}"),
+            ("v [m/s]", sol["V2"], sol["V3"], "{:.2f}"),
+            ("w [m/s]", sol["W2"], sol["W3"], "{:.2f}"),
+            ("Mach, abs [-]", sol["M2"], sol["M3"], "{:.4f}"),
+            ("Mach, rel [-]", sol["M2R"], sol["M3R"], "{:.4f}"),
+            ("alpha [deg]", sol["alpha2"], sol["alpha3"], "{:.2f}"),
+            ("beta [deg]", sol["beta2"], sol["beta3"], "{:.2f}"),
+            ("gamma (static T) [-]", sol["gamma2"], sol["gamma3"], "{:.4f}"),
+            ("Annulus area [m2]", A2, A3, "{:.5f}"),
+        ]
+        w0, w1 = 34, 14
+        line = '-' * (w0 + 2 * w1 + 4)
+        print(line)
+        print('1D MEANLINE STAGE ANALYSIS'.center(len(line)))
+        print(line)
+        print(f'{"":<{w0}}  {"Station 2":>{w1}}  {"Station 3":>{w1}}')
+        print(line)
+        for row in rows:
+            if row is None:
+                print(line)
+                continue
+            name, v2, v3, fmt = row
+            print(f'{name:<{w0}}  {fmt.format(v2):>{w1}}  {fmt.format(v3):>{w1}}')
+        print(line)
+        print('Stage')
+        print(f'  Rotational speed                 = {rpm:.0f} RPM')
+        print(f'  P2 (bisection, {n_iter} iterations)      = {P2_sol / bar:.4f} bar')
+        print(f'  Degree of reaction r             = {r:.4f}  (k = {k_stage:.4f})')
+        print(f'  Loading coefficient psi          = {psi:.3f}')
+        print(f'  Flow coefficient phi (Vx3/U3)    = {phi:.3f}')
+        print(f'  Specific work (enthalpy balance) = {w_specific / 1e3:.2f} kJ/kg')
+        print(f'  Specific work (Euler, U2Vt2-U3Vt3) = {w_euler / 1e3:.2f} kJ/kg')
+        print(f'  Shaft power                      = {W_dot_shaft / 1e6:.2f} MW')
+        print(f'  Exit swirl angle alpha3          = {sol["alpha3"]:.2f} deg')
+        print(line)
+        print('Mass flow')
+        print(f'  Vane inlet flow (calc / target)  = {mdot_calc:.3f} / {mdot:.3f} kg/s ({(mdot_calc / mdot - 1) * 100:+.1f}%)')
+        print(f'  Stator / rotor coolant           = {m_cool_stator:.3f} / {m_cool_rotor:.3f} kg/s')
+        print(f'  Exit flow                        = {m_out:.3f} kg/s')
+        print(f'  Continuity residual              = {abs(err):.2e} kg/s')
+        print(line)
+
+    return sol
+
+
+if __name__ == "__main__":
+    meanline_1D()
