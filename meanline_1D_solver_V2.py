@@ -71,7 +71,7 @@ def meanline_1D(
     xi_rotor = 7 / 100.0,          # [-] Kinetic energy loss coefficient, rotor
 
     # --- Cooling (fractions of mdot, injected in addition to mdot) ---
-    cool_frac_stator = 0.054,
+    cool_frac_stator = 0.0385,
     cool_frac_rotor = 0.046,
     T_cool = 750.0,                # [K] Coolant total temperature
     P_cool = 21e5,                 # [Pa] Coolant total pressure
