@@ -116,34 +116,34 @@ def build_station(r, vx, vt, omega, h0, P_m, im):
 #   - stator_cool_mdot, mdot for stator cooling
 #   - rotor_cool_mdot, mdot for rotor cooling 
 
-def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=False):
+def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=False, plot_name_modifier=""):
     # ---- 0. Set up some constants --------------------------------------------
     N_RADIAL = 101 # radial nodes (must be ODD so the mean radius is a node)
 
     # ---- 1. Unpack dict ------------------------------------------------------
-    v1_m  = meanline.V1                             # Station 1, absolute, meanline
-    alpha2_m_rad = np.radians(meanline.alpha2)      # Alpha 2, in rad
-    alpha3_m_rad = np.radians(meanline.alpha3)      # Alpha 3, in rad
-    v2x_m = meanline.V2 * np.cos(alpha2_m_rad)      # Station 2, absolute, axial, meanline
-    v2t_m = meanline.V2 * np.sin(alpha2_m_rad)      # Station 2, absolute, tangential, meanline
-    v3x_m = meanline.V3 * np.cos(alpha3_m_rad)      # Station 3, absolute, axial, meanline
-    v3t_m = meanline.V3 * np.sin(alpha3_m_rad)      # Station 3, absolute, tangential, meanline
-    
-    rh2, rt2 = meanline.R2h, meanline.R2t           # Radius at station 2 hub, then tip
-    rh3, rt3 = meanline.R3h, meanline.R3t           # Radius at station 3 hub, then tip
+    v1_m  = meanline["V1"]                          # Station 1, absolute, meanline
+    alpha2_m_rad = np.radians(meanline["alpha2"])   # Alpha 2, in rad
+    alpha3_m_rad = np.radians(meanline["alpha3"])   # Alpha 3, in rad
+    v2x_m = meanline["V2"] * np.cos(alpha2_m_rad)   # Station 2, absolute, axial, meanline
+    v2t_m = meanline["V2"] * np.sin(alpha2_m_rad)   # Station 2, absolute, tangential, meanline
+    v3x_m = meanline["V3"] * np.cos(alpha3_m_rad)   # Station 3, absolute, axial, meanline
+    v3t_m = meanline["V3"] * np.sin(alpha3_m_rad)   # Station 3, absolute, tangential, meanline
 
-    omega = meanline.omega
-    mdot_meanline = meanline.mdot_calc
+    rh2, rt2 = meanline["R2h"], meanline["R2t"]     # Radius at station 2 hub, then tip
+    rh3, rt3 = meanline["R3h"], meanline["R3t"]     # Radius at station 3 hub, then tip
 
-    T01_m = meanline.T01
-    T2_m = meanline.T2
-    T3_m = meanline.T3
-    P01_m = meanline.P01
-    P2_m_ = meanline.P2_sol
-    P3_m_ = meanline.P3
+    omega = meanline["omega"]
+    mdot_meanline = meanline["mdot_calc"]
 
-    stator_cool_mdot = meanline.stator_cool_mdot
-    rotor_cool_mdot = meanline.rotor_cool_mdot
+    T01_m = meanline["T01"]
+    T2_m  = meanline["T2"]
+    T3_m  = meanline["T3"]
+    P01_m = meanline["P01"]
+    P2_m_ = meanline["P2_sol"]
+    P3_m_ = meanline["P3"]
+
+    stator_cool_mdot = meanline["m_cool_stator"]
+    rotor_cool_mdot  = meanline["m_cool_rotor"]
 
     # Also prep a cantera object for convenience, and use it to set the h1 state
     gas = ct.Solution('air.yaml')
@@ -298,7 +298,7 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
             height=850, template="plotly_white", showlegend=False,
             title=(f"Velocity triangles from radial equilibrium - "
                    f"swirl: station 2 = {torsion_law_2}, station 3 = {torsion_law_3}"))
-        fig_tri.write_html(f"velocity_triangles_hub_mean_tip_{torsion_law_2}-{torsion_law_3}.html", auto_open=True)
+        fig_tri.write_html(f"radial_eq_outputs/velocity_triangles_hub_mean_tip_{torsion_law_2}-{torsion_law_3}_{plot_name_modifier}.html", auto_open=False)
 
     # ---- 7. Package outputs ---------------------------------------------------
     return dict(
@@ -313,5 +313,4 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
         mdot3_meanline  = mdot_meanline + stator_cool_mdot + rotor_cool_mdot,   # meanline station 3 mass flow [kg/s]
         w_mean          = w_mean,                                               # meanline Euler specific work [J/kg]
         w_avg           = w_avg,                                                # mass-averaged Euler specific work [J/kg]
-        fig_tri         = fig_tri,                                              # plotly figure of velocity triangles
     )

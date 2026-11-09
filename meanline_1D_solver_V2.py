@@ -57,6 +57,7 @@ def meanline_1D(
     P01_P3 = 4.1,                  # [-] Total-to-static pressure ratio
     mdot = 30.0,                   # [kg/s] Main flow at vane inlet (target, checked against result)
     rpm = 18000.0,                 # [RPM] Rotational speed
+    V1 = 0,                        # [m/s] Initial velocity assumed coming out of the combustor
 
     # --- Geometry [m] (stator exit = station 2, rotor exit = station 3) ---
     r_hub_2 = 0.2230,
@@ -241,12 +242,13 @@ def meanline_1D(
 
     # ---------------- Package Critical Outputs ----------------
     sol.update(dict(
-        r=r, P2_sol=P2_sol, n_iter=n_iter, err=err, k_stage=k_stage,
+        reaction=r, P2_sol=P2_sol, n_iter=n_iter, err=err, k_stage=k_stage,
         U2=U2, U3=U3, A2=A2, A3=A3, R2=R2, R3=R3,
         mdot_calc=mdot_calc, mdot_target=mdot,
         m_cool_stator=m_cool_stator, m_cool_rotor=m_cool_rotor,
         W_dot_shaft=W_dot_shaft, w_specific=w_specific, w_euler=w_euler,
-        psi=psi, phi=phi, T01=T01, P01=P01, omega=omega, R2h=r_hub_2, R2t=r_tip_2, R3h=r_hub_3, R3t=r_tip_3
+        psi=psi, phi=phi, T01=T01, P01=P01, omega=omega, R2h=r_hub_2, 
+        R2t=r_tip_2, R3h=r_hub_3, R3t=r_tip_3, V1=V1
     ))
 
     # ---------------- Print Summary Report ----------------
