@@ -246,7 +246,7 @@ def meanline_1D(
         mdot_calc=mdot_calc, mdot_target=mdot,
         m_cool_stator=m_cool_stator, m_cool_rotor=m_cool_rotor,
         W_dot_shaft=W_dot_shaft, w_specific=w_specific, w_euler=w_euler,
-        psi=psi, phi=phi
+        psi=psi, phi=phi, T01=T01, P01=P01, omega=omega, R2h=r_hub_2, R2t=r_tip_2, R3h=r_hub_3, R3t=r_tip_3
     ))
 
     # ---------------- Print Summary Report ----------------
