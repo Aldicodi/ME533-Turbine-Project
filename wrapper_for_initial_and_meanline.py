@@ -92,10 +92,10 @@ for i, RPM in enumerate(RPM_range):
     # CAREFUL THO! It's a lotta files that could be gen'd if you have a lot of RPM setpoints
     full_profile = stack_stage_profile(meanline_RPM, "free", "free", plot_results=False, plot_name_modifier=f"{RPM}_RPM")
 
-    work_output3[i] = meanline_RPM["W_dot_shaft"]
+    work_output3[i] = 1e-6 * meanline_RPM["W_dot_shaft"]
 
 plt.plot(RPM_range,work_output3, color="black")
-
+plt.ylim([13.0, 13.5])
 plt.xlabel("RPM [-]")
 plt.ylabel("Work extraction [W]")
 
