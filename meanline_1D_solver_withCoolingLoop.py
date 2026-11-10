@@ -324,12 +324,6 @@ def meanline_1D(
         print(f'  Efficiency (total-to-total)         = {n_t2t:.4f}')
         print(f'  Efficiency (total-to-static)        = {n_t2s:.4f}')
         print(line)
-        print('Mass flow')
-        print(f'  Vane inlet flow (calc / target)     = {mdot_calc:.3f} / {mdot:.3f} kg/s ({(mdot_calc / mdot - 1) * 100:+.1f}%)')
-        print(f'  Stator / rotor coolant              = {m_cool_stator:.3f} / {m_cool_rotor:.3f} kg/s')
-        print(f'  Exit flow                           = {m_out:.3f} kg/s')
-        print(f'  Continuity residual                 = {abs(err):.2e} kg/s')
-        print(line)
 
     return sol
 
