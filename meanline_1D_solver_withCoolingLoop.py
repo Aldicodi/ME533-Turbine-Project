@@ -258,6 +258,12 @@ def meanline_1D(
     psi = w_specific / U_mean ** 2
     phi = sol["Vx3"] / U3
 
+    # ---------------- Efficiency -------------------
+    gamma_avg = (sol["gamma2"] + sol["gamma3"])/2
+    gpower = (gamma_avg - 1.0)/ gamma_avg 
+    n_t2t = (sol["T02"] - sol["T03"]) / (sol["T02"] * (1.0 - (sol["P03"] / sol["P02"]) ** gpower))
+    n_t2s = (sol["T02"] - sol["T03"]) / (sol["T02"] * (1.0 - (sol["P3"] / sol["P02"]) ** gpower))
+
     # ---------------- Package Critical Outputs ----------------
     sol.update(dict(
         reaction=r, P2_sol=P2_sol, n_iter=n_iter, err=err, k_stage=k_stage,
@@ -306,21 +312,23 @@ def meanline_1D(
             print(f'{name:<{w0}}  {fmt.format(v2):>{w1}}  {fmt.format(v3):>{w1}}')
         print(line)
         print('Stage')
-        print(f'  Rotational speed                 = {rpm:.0f} RPM')
-        print(f'  P2 (bisection, {n_iter} iterations)      = {P2_sol / bar:.4f} bar')
-        print(f'  Degree of reaction r             = {r:.4f}  (k = {k_stage:.4f})')
-        print(f'  Loading coefficient psi          = {psi:.3f}')
-        print(f'  Flow coefficient phi (Vx3/U3)    = {phi:.3f}')
-        print(f'  Specific work (enthalpy balance) = {w_specific / 1e3:.2f} kJ/kg')
-        print(f'  Specific work (Euler, U2Vt2-U3Vt3) = {w_euler / 1e3:.2f} kJ/kg')
-        print(f'  Shaft power                      = {W_dot_shaft / 1e6:.2f} MW')
-        print(f'  Exit swirl angle alpha3          = {sol["alpha3"]:.2f} deg')
+        print(f'  Rotational speed                    = {rpm:.0f} RPM')
+        print(f'  P2 (bisection, {n_iter} iterations) = {P2_sol / bar:.4f} bar')
+        print(f'  Degree of reaction r                = {r:.4f}  (k = {k_stage:.4f})')
+        print(f'  Loading coefficient psi             = {psi:.3f}')
+        print(f'  Flow coefficient phi (Vx3/U3)       = {phi:.3f}')
+        print(f'  Specific work (enthalpy balance)    = {w_specific / 1e3:.2f} kJ/kg')
+        print(f'  Specific work (Euler, U2Vt2-U3Vt3)  = {w_euler / 1e3:.2f} kJ/kg')
+        print(f'  Shaft power                         = {W_dot_shaft / 1e6:.2f} MW')
+        print(f'  Exit swirl angle alpha3             = {sol["alpha3"]:.2f} deg')
+        print(f'  Efficiency (total-to-total)         = {n_t2t:.4f}')
+        print(f'  Efficiency (total-to-static)        = {n_t2s:.4f}')
         print(line)
         print('Mass flow')
-        print(f'  Vane inlet flow (calc / target)  = {mdot_calc:.3f} / {mdot:.3f} kg/s ({(mdot_calc / mdot - 1) * 100:+.1f}%)')
-        print(f'  Stator / rotor coolant           = {m_cool_stator:.3f} / {m_cool_rotor:.3f} kg/s')
-        print(f'  Exit flow                        = {m_out:.3f} kg/s')
-        print(f'  Continuity residual              = {abs(err):.2e} kg/s')
+        print(f'  Vane inlet flow (calc / target)     = {mdot_calc:.3f} / {mdot:.3f} kg/s ({(mdot_calc / mdot - 1) * 100:+.1f}%)')
+        print(f'  Stator / rotor coolant              = {m_cool_stator:.3f} / {m_cool_rotor:.3f} kg/s')
+        print(f'  Exit flow                           = {m_out:.3f} kg/s')
+        print(f'  Continuity residual                 = {abs(err):.2e} kg/s')
         print(line)
 
     return sol
