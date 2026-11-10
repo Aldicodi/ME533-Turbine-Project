@@ -20,7 +20,9 @@ def initial_design_analysis(
     N_min = 9000,                  # [RPM] Minimum sweep speed
     N_max = 40000,                 # [RPM] Maximum sweep speed
     blade_scaling_factors = np.linspace(6/97, 30/85, 3), # [-] S = h / r_mean range
-    plot_space = True              # [bool] Toggle to display plot
+    S_optimal = None,                # [-] Optimal scaling factor (if None, will be calculated)
+    plot_space = False,              # [bool] Toggle to display plot
+    verbose = False,
 ):
     """
     Performs HPT initial design space analysis, evaluates constraints, 
@@ -42,7 +44,7 @@ def initial_design_analysis(
     A_star = mdot * np.sqrt(T01) / (P01 * term * np.sqrt(gamma / R))
 
     # ---------------- Optimal Scaling Factor ----------------
-    S_optimal = 2 * np.pi / 3600 * (AN2_max_sf / (u_mean_max_sf ** 2))
+    if S_optimal == None: S_optimal = 2 * np.pi / 3600 * (AN2_max_sf / (u_mean_max_sf ** 2))
     S_min = blade_scaling_factors[0]
     S_max = blade_scaling_factors[-1]
 
@@ -155,41 +157,42 @@ def initial_design_analysis(
         "mdot": mdot
     }
 
-    # ---------------- Print Summary Report ----------------
-    line = '-' * 62
-    print(line)
-    print('HPT DESIGN POINT SELECTION SUMMARY'.center(62))
-    print(line)
-    print('Inputs & Guessed Parameters')
-    print(f'  T01 / P01 / mdot                 = {T01:.0f} K / {P01/1e5:.1f} bar / {mdot:.1f} kg/s')
-    print(f'  gamma (at T01, P01)              = {gamma:.4f}')
-    print(f'  Max mean blade speed (with SF)   = {u_mean_max:.1f} m/s ({u_mean_max_sf:.1f} m/s)')
-    print(f'  Max AN2 (with SF)                = {AN2_max:.3e} ({AN2_max_sf:.3e}) m2 rpm2')
-    print(f'  Safety factors (u / AN2)         = {safety_factor_u:.2f} / {safety_factor_AN2:.2f}')
-    print(f'  Throat-to-pitch ratio            = {throat_to_pitch_ratio:.2f}')
-    print(line)
-    print('Limits')
-    print(f'  Choke throat area A*             = {A_star:.5f} m2')
-    print(f'  Max speed at AN2/choke corner    = {N_intersect:.0f} RPM ({N_intersect_sf:.0f} RPM with SF)')
-    print(f'  Mean radius limits (Mach-based)  = {r_limits[0]:.4f} - {r_limits[1]:.4f} m')
-    print(line)
-    print('Selected Design Point Outputs (Passed to Next Steps)')
-    print(f'  Rotational speed (RPM)           = {RPM_limit:.0f} RPM')
-    print(f'  Mean radius                      = {r_m_selected:.4f} m')
-    print(f'  Mean blade speed                 = {u_mean_max_sf:.1f} m/s')
-    print(f'  Scaling factor S = h/r_mean      = {S_optimal:.4f}')
-    print(f'  Blade height (h)                 = {h_selected:.4f} m')
-    print(f'  Hub radius                       = {r_hub:.4f} m')
-    print(f'  Tip radius                       = {r_tip:.4f} m')
-    print(f'  Hub-to-tip ratio                 = {r_hub / r_tip:.4f}')
-    print(f'  Annulus area                     = {A_annulus:.5f} m2')
-    print(f'  AN2 achieved                     = {AN2_selected:.3e} m2 rpm2 ({AN2_selected / AN2_max * 100:.1f}% of limit)')
-    print(line)
-    print('Feasibility Checks')
-    print(f'  RPM below AN2/choke corner (SF)  : {"OK" if RPM_limit <= N_intersect_sf else "VIOLATED"}')
-    print(f'  Radius within Mach-based limits  : {"OK" if r_limits[0] <= r_m_selected <= r_limits[1] else "VIOLATED"}')
-    print(f'  Radius above choke radius        : {"OK" if r_m_selected >= r_mean_choke_optimal else "VIOLATED"} (choke r = {r_mean_choke_optimal:.4f} m)')
-    print(line)
+    if verbose:
+        # ---------------- Print Summary Report ----------------
+        line = '-' * 62
+        print(line)
+        print('HPT DESIGN POINT SELECTION SUMMARY'.center(62))
+        print(line)
+        print('Inputs & Guessed Parameters')
+        print(f'  T01 / P01 / mdot                 = {T01:.0f} K / {P01/1e5:.1f} bar / {mdot:.1f} kg/s')
+        print(f'  gamma (at T01, P01)              = {gamma:.4f}')
+        print(f'  Max mean blade speed (with SF)   = {u_mean_max:.1f} m/s ({u_mean_max_sf:.1f} m/s)')
+        print(f'  Max AN2 (with SF)                = {AN2_max:.3e} ({AN2_max_sf:.3e}) m2 rpm2')
+        print(f'  Safety factors (u / AN2)         = {safety_factor_u:.2f} / {safety_factor_AN2:.2f}')
+        print(f'  Throat-to-pitch ratio            = {throat_to_pitch_ratio:.2f}')
+        print(line)
+        print('Limits')
+        print(f'  Choke throat area A*             = {A_star:.5f} m2')
+        print(f'  Max speed at AN2/choke corner    = {N_intersect:.0f} RPM ({N_intersect_sf:.0f} RPM with SF)')
+        print(f'  Mean radius limits (Mach-based)  = {r_limits[0]:.4f} - {r_limits[1]:.4f} m')
+        print(line)
+        print('Selected Design Point Outputs (Passed to Next Steps)')
+        print(f'  Rotational speed (RPM)           = {RPM_limit:.0f} RPM')
+        print(f'  Mean radius                      = {r_m_selected:.4f} m')
+        print(f'  Mean blade speed                 = {u_mean_max_sf:.1f} m/s')
+        print(f'  Scaling factor S = h/r_mean      = {S_optimal:.4f}')
+        print(f'  Blade height (h)                 = {h_selected:.4f} m')
+        print(f'  Hub radius                       = {r_hub:.4f} m')
+        print(f'  Tip radius                       = {r_tip:.4f} m')
+        print(f'  Hub-to-tip ratio                 = {r_hub / r_tip:.4f}')
+        print(f'  Annulus area                     = {A_annulus:.5f} m2')
+        print(f'  AN2 achieved                     = {AN2_selected:.3e} m2 rpm2 ({AN2_selected / AN2_max * 100:.1f}% of limit)')
+        print(line)
+        print('Feasibility Checks')
+        print(f'  RPM below AN2/choke corner (SF)  : {"OK" if RPM_limit <= N_intersect_sf else "VIOLATED"}')
+        print(f'  Radius within Mach-based limits  : {"OK" if r_limits[0] <= r_m_selected <= r_limits[1] else "VIOLATED"}')
+        print(f'  Radius above choke radius        : {"OK" if r_m_selected >= r_mean_choke_optimal else "VIOLATED"} (choke r = {r_mean_choke_optimal:.4f} m)')
+        print(line)
 
     if plot_space:
         plt.show()
@@ -199,4 +202,4 @@ def initial_design_analysis(
 
 if __name__ == "__main__":
     # Execute analysis and store parameters for your 1D meanline solver workflow
-    design_parameters = initial_design_analysis()
+    design_parameters = initial_design_analysis(plot_space=True, verbose=True)

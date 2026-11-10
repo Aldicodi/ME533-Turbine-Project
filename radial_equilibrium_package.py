@@ -116,7 +116,7 @@ def build_station(r, vx, vt, omega, h0, P_m, im):
 #   - stator_cool_mdot, mdot for stator cooling
 #   - rotor_cool_mdot, mdot for rotor cooling 
 
-def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=False, plot_name_modifier=""):
+def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=False, verbose=False, plot_name_modifier=""):
     # ---- 0. Set up some constants --------------------------------------------
     N_RADIAL = 101 # radial nodes (must be ODD so the mean radius is a node)
 
@@ -205,19 +205,21 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
     # ---- 5. Checks -----------------------------------------------------------
     mdot2 = 2 * np.pi * trapz(s2["rho"] * s2["vx"] * s2["r"], s2["r"])
     mdot3 = 2 * np.pi * trapz(s3["rho"] * s3["vx"] * s3["r"], s3["r"])
-    print(f"\nRadial equilibrium swirl: stn2={torsion_law_2}, stn3={torsion_law_3}")
-    print(f"  S1 Meanline mass flow     : {mdot_meanline:.2f} kg/s")
-    print(f"  S2 Meanline mass flow     : {mdot_meanline + stator_cool_mdot:.2f} kg/s")
-    print(f"  S3 Meanline mass flow     : {mdot_meanline + stator_cool_mdot + rotor_cool_mdot:.2f} kg/s\n")
+    if verbose:
+        print(f"\nRadial equilibrium swirl: stn2={torsion_law_2}, stn3={torsion_law_3}")
+        print(f"  S1 Meanline mass flow     : {mdot_meanline:.2f} kg/s")
+        print(f"  S2 Meanline mass flow     : {mdot_meanline + stator_cool_mdot:.2f} kg/s")
+        print(f"  S3 Meanline mass flow     : {mdot_meanline + stator_cool_mdot + rotor_cool_mdot:.2f} kg/s\n")
 
-    print(f"  Integrated, station 2  : {mdot2:.2f} kg/s  ({100*(mdot2/(mdot_meanline + stator_cool_mdot)-1):+.2f} %)")
-    print(f"  Integrated, station 3  : {mdot3:.2f} kg/s  ({100*(mdot3/(mdot_meanline + stator_cool_mdot + rotor_cool_mdot)-1):+.2f} %)")
+        print(f"  Integrated, station 2  : {mdot2:.2f} kg/s  ({100*(mdot2/(mdot_meanline + stator_cool_mdot)-1):+.2f} %)")
+        print(f"  Integrated, station 3  : {mdot3:.2f} kg/s  ({100*(mdot3/(mdot_meanline + stator_cool_mdot + rotor_cool_mdot)-1):+.2f} %)")
 
     # Mass-averaged specific work vs meanline work (Euler)
     w_mean = omega * (r2[im] * vt2[im] - r3[im] * vt3[im])
     dh = omega * (r2 * vt2 - r3 * vt3)
     w_avg = 2 * np.pi * trapz(s3["rho"] * s3["vx"] * s3["r"] * dh, s3["r"]) / mdot3
-    print(f"  Specific work: meanline {w_mean/1e3:.1f} kJ/kg, mass-averaged {w_avg/1e3:.1f} kJ/kg")
+    if verbose:
+        print(f"  Specific work: meanline {w_mean/1e3:.1f} kJ/kg, mass-averaged {w_avg/1e3:.1f} kJ/kg")
 
     # Specific work extracted, per radial node. The stator is not adiabatic bc cooling.
     # HOWEVER, no work is done up to station 2, enthalpy change is only bc of cooling. 
@@ -237,15 +239,16 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
     s3["R"] = R_react
  
     sel = [(0, "hub"), (im, "mean"), (N_RADIAL - 1, "tip")]
-    for name, s in (("Station 2", s2), ("Station 3", s3)):
-        print(f"\n  {name}")
-        print("    pos    r[m]   vx    v_th    v     alpha    w    beta    M    Mrel   "
-              "T[K]   p[bar]  rho[kg/m3]  work[kJ/kg]    R")
-        for i, lab in sel:
-            print(f"    {lab:<4} {s['r'][i]:.3f} {s['vx'][i]:6.1f} {s['vt'][i]:7.1f} "
-                  f"{s['v'][i]:6.1f} {s['alpha'][i]:6.1f} {s['w'][i]:6.1f} {s['beta'][i]:7.1f} "
-                  f"{s['M'][i]:5.2f} {s['Mrel'][i]:5.2f} {s['T'][i]:7.1f} {s['p'][i]/1e5:6.3f} "
-                  f"{s['rho'][i]:9.3f} {s['work'][i]/1e3:11.1f} {s['R'][i]:7.3f}")
+    if verbose:
+        for name, s in (("Station 2", s2), ("Station 3", s3)):
+            print(f"\n  {name}")
+            print("    pos    r[m]   vx    v_th    v     alpha    w    beta    M    Mrel   "
+                "T[K]   p[bar]  rho[kg/m3]  work[kJ/kg]    R")
+            for i, lab in sel:
+                print(f"    {lab:<4} {s['r'][i]:.3f} {s['vx'][i]:6.1f} {s['vt'][i]:7.1f} "
+                    f"{s['v'][i]:6.1f} {s['alpha'][i]:6.1f} {s['w'][i]:6.1f} {s['beta'][i]:7.1f} "
+                    f"{s['M'][i]:5.2f} {s['Mrel'][i]:5.2f} {s['T'][i]:7.1f} {s['p'][i]/1e5:6.3f} "
+                    f"{s['rho'][i]:9.3f} {s['work'][i]/1e3:11.1f} {s['R'][i]:7.3f}")
 
     if plot_results == True:
         # ---- 6. Plot: velocity triangles at hub / mean / tip ---------------------

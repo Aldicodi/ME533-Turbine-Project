@@ -7,7 +7,7 @@ from radial_equilibrium_package import stack_stage_profile
 
 alpha2_range = np.linspace(70, 75, 20)
 beta3_range = np.linspace(-70, -62, 20)
-RPM_range = np.linspace(10000, 25000, 2)
+RPM_range = np.linspace(10000, 25000, 20)
 
 A2_grid, B3_grid = np.meshgrid(alpha2_range, beta3_range, indexing='ij')
 
@@ -19,7 +19,7 @@ fig = plt.figure(figsize=(10, 7))
 ax = fig.add_subplot(projection='3d')
 
 for RPM_setpoint in np.array([15000, 20000]):
-    design = initial_design_analysis(RPM_limit=RPM_setpoint, plot_space=False)
+    design = initial_design_analysis(RPM_limit=RPM_setpoint)
     for i, alpha2 in enumerate(alpha2_range):
         for j, beta3 in enumerate(beta3_range):
 
@@ -30,20 +30,14 @@ for RPM_setpoint in np.array([15000, 20000]):
                 rpm=design["RPM"],
                 r_hub_2=design["r_hub"],
                 r_tip_2=design["r_tip"],
-                r_hub_3=design["r_hub"],
-                r_tip_3=design["r_tip"],
                 alpha2=alpha2,
                 beta3=beta3,
-                xi_stator=0.03,
-                xi_rotor=0.07,
-                cool_frac_stator=0.054,
-                cool_frac_rotor=0.046,
             )
 
             if RPM_setpoint == 15000: work_output1[i, j] = 1e-6 * meanline["W_dot_shaft"]
             else: work_output2[i, j] = 1e-6 * meanline["W_dot_shaft"]
 
-ax.plot_surface(A2_grid, B3_grid, work_output1, cmap='Blues', alpha=0.7, edgecolor='k', linewidth=0.5, label='15000 RPM')
+#ax.plot_surface(A2_grid, B3_grid, work_output1, cmap='Blues', alpha=0.7, edgecolor='k', linewidth=0.5, label='15000 RPM')
 ax.plot_surface(A2_grid, B3_grid, work_output2, cmap='Oranges', alpha=0.7, edgecolor='k', linewidth=0.5, label='20000 RPM')
 
 ax.set_xlabel(r'Stator Exit Angle $\alpha_2$ [deg]')
@@ -86,30 +80,31 @@ for i, RPM in enumerate(RPM_range):
     design = initial_design_analysis(RPM_limit=RPM, plot_space=False)
 
     # ---------------- Meanline analysis ----------------
-    meanline = meanline_1D_cooled(
+    meanline_RPM = meanline_1D_cooled(
         T01=design["T01"],
         P01=design["P01"],
         rpm=design["RPM"],
         r_hub_2=design["r_hub"],
         r_tip_2=design["r_tip"],
-        r_hub_3=design["r_hub"],
-        r_tip_3=design["r_tip"],
-        alpha2=75.0,
-        beta3=-65.0,
-        xi_stator=0.03,
-        xi_rotor=0.07,
-        cool_frac_stator=0.054,
-        cool_frac_rotor=0.046,
     )
     
     # Change plot_results to True if you want the radial eq velocity triangle plt HTMLs. 
     # CAREFUL THO! It's a lotta files that could be gen'd if you have a lot of RPM setpoints
-    full_profile = stack_stage_profile(meanline, "free", "free", plot_results=False, plot_name_modifier=f"{RPM}_RPM")
+    full_profile = stack_stage_profile(meanline_RPM, "free", "free", plot_results=False, plot_name_modifier=f"{RPM}_RPM")
 
-    work_output3[i] = 1e-6 * meanline["W_dot_shaft"]
+    work_output3[i] = meanline_RPM["W_dot_shaft"]
 
 plt.plot(RPM_range,work_output3, color="black")
+
 plt.xlabel("RPM [-]")
-plt.ylabel("Work extraction [MW]")
+plt.ylabel("Work extraction [W]")
+
+
+initial_design_analysis(
+    RPM_limit = 18000,             # [RPM] Chosen design rotational speed
+    S_optimal = meanline["S"],
+    plot_space = True,              # [bool] Toggle to display plot
+    verbose = True,
+)
 
 plt.show()
