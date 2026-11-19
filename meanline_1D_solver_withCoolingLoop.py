@@ -400,6 +400,7 @@ def meanline_1D_cooled(
         print(line)
         print('Annulus' + ('  (adjusted to the cooled mass flow)' if adjust_radii else ''))
         print(f'  Blade height (stator exit / rotor exit) = {sol["h2"]:.4f} / {sol["h3"]:.4f} m')
+        print(f'  Hub / tip radius (stator exit)      = {sol["R2h"]:.4f} / {sol["R2t"]:.4f} m')
         print(f'  Hub / tip radius (rotor exit)       = {sol["R3h"]:.4f} / {sol["R3t"]:.4f} m')
         print(f'  Hub-to-tip ratio                    = {sol["hub_to_tip"]:.4f}')
         print(f'  AN2                                 = {sol["AN2"]:.3e} m2 rpm2')

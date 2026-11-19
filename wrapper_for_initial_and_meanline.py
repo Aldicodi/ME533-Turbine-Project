@@ -95,7 +95,7 @@ for i, RPM in enumerate(RPM_range):
     work_output3[i] = 1e-6 * meanline_RPM["W_dot_shaft"]
 
 plt.plot(RPM_range,work_output3, color="black")
-plt.ylim([13.0, 13.5])
+plt.ylim([13.3, 13.4])
 plt.xlabel("RPM [-]")
 plt.ylabel("Work extraction [W]")
 

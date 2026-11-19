@@ -11,7 +11,7 @@ def initial_design_analysis(
     # --- Limits & Guessed / Picked Parameters ---
     u_mean_max = 500.0,            # [m/s] Maximum allowable mean blade speed
     AN2_max = 3.2e7,               # [m^2 rpm^2] Structural limit constraint
-    RPM_limit = 18000,             # [RPM] Chosen design rotational speed
+    RPM_limit = 21000,             # [RPM] Chosen design rotational speed
     safety_factor_u = 1.05,        # [-] Safety factor on blade speed
     safety_factor_AN2 = 1.05,      # [-] Safety factor on AN^2 structural limit
     throat_to_pitch_ratio = 0.75,  # [-] Blade throat-to-pitch ratio assumption
@@ -19,8 +19,8 @@ def initial_design_analysis(
     # --- Sweep Ranges for Design Space ---
     N_min = 9000,                  # [RPM] Minimum sweep speed
     N_max = 40000,                 # [RPM] Maximum sweep speed
-    blade_scaling_factors = np.linspace(6/97, 30/85, 3), # [-] S = h / r_mean range
-    S_optimal = None,                # [-] Optimal scaling factor (if None, will be calculated)
+    blade_scaling_factors = np.array([6/97, 30/85]), # [-] S = h / r_mean range
+    S_overlap_U_limit = None,                # [-] Optimal scaling factor (if None, will be calculated)
     plot_space = False,              # [bool] Toggle to display plot
     verbose = False,
 ):
@@ -44,21 +44,21 @@ def initial_design_analysis(
     A_star = mdot * np.sqrt(T01) / (P01 * term * np.sqrt(gamma / R))
 
     # ---------------- Optimal Scaling Factor ----------------
-    if S_optimal == None: S_optimal = 2 * np.pi / 3600 * (AN2_max_sf / (u_mean_max_sf ** 2))
+    if S_overlap_U_limit == None: S_overlap_U_limit = 2 * np.pi / 3600 * (AN2_max_sf / (u_mean_max_sf ** 2))
     S_min = blade_scaling_factors[0]
     S_max = blade_scaling_factors[-1]
 
     # ---------------- Selected Design Point Calculations ----------------
     omega_limit = RPM_limit * (2.0 * np.pi / 60.0)
     r_m_selected = u_mean_max_sf / omega_limit
-    h_selected = S_optimal * r_m_selected
+    h_selected = S_overlap_U_limit * r_m_selected
     r_hub = r_m_selected - h_selected / 2.0
     r_tip = r_m_selected + h_selected / 2.0
     A_annulus = 2 * np.pi * r_m_selected * h_selected
     AN2_selected = A_annulus * (RPM_limit ** 2)
 
     # Choke and intersection checks
-    r_mean_choke_optimal = np.sqrt(A_star / (2.0 * np.pi * S_optimal * throat_to_pitch_ratio))
+    r_mean_choke_optimal = np.sqrt(A_star / (2.0 * np.pi * S_overlap_U_limit * throat_to_pitch_ratio))
     N_intersect = np.sqrt((AN2_max * throat_to_pitch_ratio) / A_star)
     N_intersect_sf = np.sqrt((AN2_max_sf * throat_to_pitch_ratio) / A_star)
 
@@ -97,18 +97,18 @@ def initial_design_analysis(
                 label=f'$u_{{mean}}$ = {u_mean_max:.0f} m/s')
 
         # Mean radius & RPM limits
-        plt.axhline(y=r_limits[0], color='black', linestyle=(0, (8, 3, 1, 3)), linewidth=0.8,
-                    label='Mean radius limits ($M_1$ = 0.2-0.4)')
-        plt.axhline(y=r_limits[1], color='black', linestyle=(0, (8, 3, 1, 3)), linewidth=0.8)
-        plt.axvline(x=RPM_limit, color='black', linestyle=(0, (8, 3, 1, 3, 1, 3)), linewidth=0.8,
+        plt.axhline(y=r_limits[0], color='black', linestyle=(0, (8, 3, 1, 3)), linewidth=1.2,
+                    label='Mean radius limits')
+        plt.axhline(y=r_limits[1], color='black', linestyle=(0, (8, 3, 1, 3)), linewidth=1.2)
+        plt.axvline(x=RPM_limit, color='black', linestyle=(0, (8, 3, 1, 3, 1, 3)), linewidth=1.2,
                     label='RPM limit')
 
-        # Optimal limits
-        r_mean_AN2_optimal = (1 / N_range) * np.sqrt(AN2_max_sf / (2.0 * np.pi * S_optimal))
-        plt.plot(N_range, r_mean_AN2_optimal, color='blue', linestyle='-', linewidth=1.2,
-                label=f'Optimal $AN^2$ limit with margin ($S$={S_optimal:.3f})')
-        plt.axhline(y=r_mean_choke_optimal, color='blue', linestyle=':', linewidth=1.2,
-                    label='Optimal choke limit')
+        # # Optimal limits
+        # r_mean_AN2_optimal = (1 / N_range) * np.sqrt(AN2_max_sf / (2.0 * np.pi * S_overlap_U_limit))
+        # plt.plot(N_range, r_mean_AN2_optimal, color='blue', linestyle='-', linewidth=1.2,
+        #         label=f'Optimal $AN^2$ limit with margin ($S$={S_overlap_U_limit:.3f})')
+        # plt.axhline(y=r_mean_choke_optimal, color='blue', linestyle=':', linewidth=1.2,
+        #             label='Optimal choke limit')
 
         # Feasible region boundary
         N_part1 = np.linspace(N_min, N_intersect, 500)
@@ -128,12 +128,11 @@ def initial_design_analysis(
         # Selected design point scatter
         plt.scatter(RPM_limit, r_m_selected, color='black', marker='o', s=60, zorder=5, label='Selected design point')
 
-        plt.xlabel('Rotational Speed $N$ [RPM]')
-        plt.ylabel('Mean Radius $r_{mean}$ [m]')
-        plt.title('HPT Design Space')
-        plt.legend(loc='upper right', fontsize=8, framealpha=1.0)
+        plt.xlabel('Rotational Speed $N$ [RPM]', fontsize=12)
+        plt.ylabel('Mean Radius $r_{mean}$ [m]', fontsize=12)
+        plt.legend(loc='upper right', fontsize=10, framealpha=1.0)
         plt.grid(True, color='lightgrey', linewidth=0.5)
-        plt.ylim(0.0, 0.6)
+        plt.ylim(0.05, 0.4)
         plt.tight_layout()
 
     # ---------------- Package Critical Outputs ----------------
@@ -146,7 +145,7 @@ def initial_design_analysis(
         "r_tip": r_tip,
         "hub_to_tip_ratio": r_hub / r_tip,
         "A_annulus": A_annulus,
-        "S_optimal": S_optimal,
+        "S_overlap_U_limit": S_overlap_U_limit,
         "u_mean": u_mean_max_sf,
         "AN2": AN2_selected,
         "A_star": A_star,
@@ -176,11 +175,11 @@ def initial_design_analysis(
         print(f'  Max speed at AN2/choke corner    = {N_intersect:.0f} RPM ({N_intersect_sf:.0f} RPM with SF)')
         print(f'  Mean radius limits (Mach-based)  = {r_limits[0]:.4f} - {r_limits[1]:.4f} m')
         print(line)
-        print('Selected Design Point Outputs (Passed to Next Steps)')
+        print('Selected Design Point Outputs')
         print(f'  Rotational speed (RPM)           = {RPM_limit:.0f} RPM')
         print(f'  Mean radius                      = {r_m_selected:.4f} m')
         print(f'  Mean blade speed                 = {u_mean_max_sf:.1f} m/s')
-        print(f'  Scaling factor S = h/r_mean      = {S_optimal:.4f}')
+        # print(f'  Scaling factor S = h/r_mean      = {S_overlap_U_limit:.4f}')
         print(f'  Blade height (h)                 = {h_selected:.4f} m')
         print(f'  Hub radius                       = {r_hub:.4f} m')
         print(f'  Tip radius                       = {r_tip:.4f} m')
