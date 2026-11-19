@@ -102,7 +102,7 @@ plt.ylabel("Work extraction [W]")
 
 initial_design_analysis(
     RPM_limit = 18000,             # [RPM] Chosen design rotational speed
-    S_optimal = meanline["S"],
+    S_overlap_U_limit = meanline["S"],
     plot_space = True,              # [bool] Toggle to display plot
     verbose = True,
 )
