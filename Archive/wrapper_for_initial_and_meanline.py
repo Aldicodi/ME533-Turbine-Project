@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from initial_analysis_V2 import initial_design_analysis
-from meanline_1D_solver_withCoolingLoop import meanline_1D_cooled
+from Archive.meanline_1D_solver_withCoolingLoop import meanline_1D_cooled
 from radial_equilibrium_package import stack_stage_profile
 
 alpha2_range = np.linspace(70, 75, 20)

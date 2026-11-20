@@ -2,7 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from initial_analysis_V2 import initial_design_analysis
-from TEST_KO_convergence import meanline_KO_converged
+from meanline_1D_solver_Cooling_and_KOconvergence import meanline_KO_converged
 from radial_equilibrium_package import stack_stage_profile
 
 # =====================================================================================
