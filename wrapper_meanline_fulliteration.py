@@ -409,13 +409,12 @@ import inspect
 
 design = initial_design_analysis(RPM_limit=RPM_BASE, plot_space=False)
 sol_pick = run_meanline(design)
-if sol_pick is not None:
-    kw = dict(RPM_limit=RPM_BASE, plot_space=True, verbose=True)
-    if "S_optimal" in inspect.signature(initial_design_analysis).parameters:
-        kw["S_optimal"] = sol_pick["S"]
-    else:
-        print(f"Note: initial_design_analysis has no S_optimal input; "
-              f"meanline S at the design point = {sol_pick['S']:.4f}")
-    initial_design_analysis(**kw)
+
+initial_design_analysis(
+    RPM_limit = RPM_BASE,                   # [RPM] Chosen design rotational speed
+    S_overlap_U_limit = sol_pick["S"],      # meanline S at the design point
+    plot_space = True,                      # [bool] Toggle to display plot
+    verbose = True,
+)
 
 plt.show()
