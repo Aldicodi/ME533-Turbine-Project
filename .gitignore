@@ -1,0 +1,6 @@
+# VS Code workspace settings. We each got our own and it's gonna get incredibly annoying if we keep passing these around
+.vscode/
+
+# Python bytecode... These files have been ragebaiting me >:(
+__pycache__/
+*.pyc
