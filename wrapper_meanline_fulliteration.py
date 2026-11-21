@@ -5,6 +5,7 @@ from initial_analysis_V2 import initial_design_analysis
 from meanline_1D_solver_Cooling_and_KOconvergence import meanline_KO_converged
 from radial_equilibrium_package import stack_stage_profile
 
+rng = np.random.default_rng()
 # =====================================================================================
 # Settings
 # =====================================================================================
@@ -17,7 +18,7 @@ BLADES = dict(
 ALPHA2_BASE, BETA3_BASE = 73.6, -65.2   # [deg] angles used in the rpm / geometry sweeps
 RPM_BASE = 24000                        # [RPM] speed used in the geometry sweeps
 
-# Sweep ranges
+# Sweep ranges (uniform)
 alpha2_range = np.linspace(65, 75, 20)
 beta3_range = np.linspace(-70, -62, 20)
 RPM_setpoints = [15000, 20000]                     # one alpha2-beta3 surface per speed
@@ -30,30 +31,50 @@ rotor_stagger_range = np.linspace(20, 40, 11)      # [deg] from axial
 rotor_N_range = np.arange(35, 96, 4)
 
 # ---- Choose which parts to run (True = run, False = skip) ----
-RUN_ANGLE_SWEEP = True        # 1.  alpha2 x beta3 surfaces at each RPM_setpoint      (~800 runs)
-RUN_RPM_SWEEP = True          # 2.  rpm line sweep                                     (~20 runs)
-RUN_CHORD_SWEEP = True        # 3.  stator x rotor chord contours                      (~225 runs)
-RUN_BLADE_COUNT_SWEEP = True  # 4.  stator and rotor blade count lines                 (~30 runs)
-RUN_STAGGER_SWEEP = True      # 4b. stagger contours + individual stagger plots        (~140 runs)
+RUN_ANGLE_SWEEP = False        # 1.  alpha2 x beta3 surfaces at each RPM_setpoint      (~800 runs)
+RUN_RPM_SWEEP = False          # 2.  rpm line sweep                                     (~20 runs)
+RUN_CHORD_SWEEP = False        # 3.  stator x rotor chord contours                      (~225 runs)
+RUN_BLADE_COUNT_SWEEP = False  # 4.  stator and rotor blade count lines                 (~30 runs)
+RUN_STAGGER_SWEEP = False      # 4b. stagger contours + individual stagger plots        (~140 runs)
 RUN_OPTIMIZATION = True      # 5.  full 5-variable grid search + refinement   (7,776+ runs, minutes)
 
 RUN_RADIAL_EQ = False   # True: run stack_stage_profile at every rpm point (slow, writes files if plotting)
 
-# Combined design search (section 5): coarse grid over all five variables, then local refinement
-OPT_GRID = dict(                         # (min, max, number of grid points); runs = product of the counts
-    alpha2=(70.0, 76.0, 6),              # [deg]
-    beta3=(-70.0, -58.0, 6),             # [deg]
-    rpm=(15000.0, 24000.0, 6),           # [RPM]
-    stator_chord=(0.035, 0.080, 6),      # [m]
-    rotor_chord=(0.025, 0.060, 6),       # [m]
-)
-# Constraints. Without them the best efficiency sits on the highest-rpm / shortest-chord bounds,
-# because the loss model has no stress or cooling limit. Set to None to switch one off.
-MIN_WORK_MW = 6      # [MW] minimum shaft power
-MAX_AN2 = 3.2e7         # [m2 rpm2] blade stress limit, A3 * rpm^2
-REFINE = True           # Nelder-Mead refinement from the best grid point (needs scipy)
-OPT_CSV = "design_search_all_points.csv"   # every evaluated point (grid + refinement) is saved here
+# # Combined design search (section 5): coarse grid over all five variables, then local refinement
+# OPT_GRID = dict(                         # (min, max, number of grid points); runs = product of the counts
+#     alpha2=(70.0, 76.0, 6),              # [deg]
+#     beta3=(-70.0, -58.0, 6),             # [deg]
+#     rpm=(15000.0, 24000.0, 6),           # [RPM]
+#     stator_chord=(0.035, 0.080, 6),      # [m]
+#     rotor_chord=(0.025, 0.060, 6),       # [m]
+# )
+# # Constraints. Without them the best efficiency sits on the highest-rpm / shortest-chord bounds,
+# # because the loss model has no stress or cooling limit. Set to None to switch one off.
+# MIN_WORK_MW = 6      # [MW] minimum shaft power
+# MAX_AN2 = 3.2e7         # [m2 rpm2] blade stress limit, A3 * rpm^2
+# REFINE = True           # Nelder-Mead refinement from the best grid point (needs scipy)
+# OPT_CSV = "design_search_all_points.csv"   # every evaluated point (grid + refinement) is saved here
 
+# Combined design search (section 5): 5D Latin Hypercube / Random sampling over all five variables
+OPT_BOUNDS = dict(  # (min, max) for each variable
+    alpha2=(68.0, 78.0),  # [deg]
+    beta3=(-72.0, -58.0),  # [deg]
+    rpm=(15000.0, 24000.0),  # [RPM]
+    stator_chord=(0.030, 0.065),  # [m]
+    rotor_chord=(0.020, 0.045),  # [m]
+)
+N_SAMPLES = (
+    30_000  # total joint 5D design combinations to evaluate (try 15,000–30,000)
+)
+RPM_STEP = 100.0  # [RPM] snap rpm to nearest step so design_cache stays fast (set None for continuous)
+ANGLES_STEP = 0.5 # [deg]
+CHORD_STEP = 0.001 # [m]
+SAMPLE_SEED = 42  # integer seed for reproducibility (or None)
+
+MIN_WORK_MW = 6  # [MW] minimum shaft power
+MAX_AN2 = 3.2e7  # [m2 rpm2] blade stress limit, A3 * rpm^2
+REFINE = False  # False when building a Pareto surface; True to polish only the single max-eta point
+OPT_CSV = "design_search_all_points_3.csv"
 
 def run_meanline(design, **kw):
     """Converged Kacker-Okapuu meanline at one design point; returns None if it has no solution."""
@@ -274,169 +295,494 @@ if any([RUN_RPM_SWEEP, RUN_CHORD_SWEEP, RUN_BLADE_COUNT_SWEEP, RUN_STAGGER_SWEEP
 # =====================================================================================
 # 5. Combined design search: alpha2, beta3, rpm, stator chord, rotor chord
 # =====================================================================================
+# if RUN_OPTIMIZATION:
+#     import itertools, time, csv
+
+#     names = list(OPT_GRID)
+#     axes = {k: np.linspace(*OPT_GRID[k]) for k in names}
+#     n_total = int(np.prod([len(a) for a in axes.values()]))
+
+#     def feasible(sol):
+#         if sol is None or not np.isfinite(sol["n_t2t_stage"]):
+#             return False
+#         if MIN_WORK_MW is not None and 1e-6 * sol["W_dot_shaft"] < MIN_WORK_MW:
+#             return False
+#         if MAX_AN2 is not None and sol["AN2"] > MAX_AN2:
+#             return False
+#         return True
+
+#     def record(x, sol):
+#         return dict(zip(names, x), work=1e-6 * sol["W_dot_shaft"], eta_tt=sol["n_t2t_stage"],
+#                     eta_ts=sol["n_t2s_stage"], Y_S=sol["Y_stator"], Y_R=sol["Y_rotor"],
+#                     Y_sum=sol["Y_stator"] + sol["Y_rotor"], M3R=sol["M3R"], AN2=sol["AN2"],
+#                     extrapolated=not sol["KO_valid"])
+
+#     # ---- full record of one evaluated point, written to OPT_CSV ----
+#     CSV_FIELDS = (["source", "status"] + names +
+#                   ["meets_work", "meets_AN2", "feasible",
+#                    # performance
+#                    "work_MW", "eta_tt", "eta_ts", "eta_tt_rotor_only", "reaction", "psi", "phi",
+#                    # losses
+#                    "Y_S", "Y_R", "Y_sum", "Yp_S", "Ys_S", "Yte_S", "Yp_R", "Ys_R", "Ycl_R", "Yte_R",
+#                    "Yshock_R", "fMa_S", "fMa_R", "Z_S", "Z_R", "rotor_extrapolated", "KO_iter",
+#                    # flow
+#                    "P2_bar", "M2", "M2R", "M3", "M3R", "beta2", "alpha3", "V2", "W2", "W3", "Vx2", "Vx3",
+#                    "T02", "T02R", "T03",
+#                    # geometry
+#                    "U2", "U3", "r_hub_2", "r_tip_2", "r_mean_2", "r_hub_3", "r_tip_3", "h2", "h3",
+#                    "hub_to_tip", "AN2", "s_c_S", "s_c_R", "H_c_S", "H_c_R",
+#                    # cooling and flow
+#                    "W_stator_cool", "W_rotor_cool", "m_cool_stator", "m_cool_rotor", "mdot_in"])
+
+#     def full_row(source, x, sol):
+#         row = dict.fromkeys(CSV_FIELDS, "")
+#         row.update(source=source, **dict(zip(names, x)))
+#         if sol is None:
+#             row["status"] = "no_solution"
+#             row.update(meets_work=False, meets_AN2=False, feasible=False)
+#             return row
+#         S, R = sol["KO_stator"], sol["KO_rotor"]
+#         work = 1e-6 * sol["W_dot_shaft"]
+#         mw = MIN_WORK_MW is None or work >= MIN_WORK_MW
+#         ma = MAX_AN2 is None or sol["AN2"] <= MAX_AN2
+#         row.update(
+#             status="ok" if (mw and ma) else "fails_constraint",
+#             meets_work=mw, meets_AN2=ma, feasible=mw and ma,
+#             work_MW=work, eta_tt=sol["n_t2t_stage"], eta_ts=sol["n_t2s_stage"],
+#             eta_tt_rotor_only=sol["n_t2t"], reaction=sol["reaction"], psi=sol["psi"], phi=sol["phi"],
+#             Y_S=sol["Y_stator"], Y_R=sol["Y_rotor"], Y_sum=sol["Y_stator"] + sol["Y_rotor"],
+#             Yp_S=S["Y_p"], Ys_S=S["Y_s"], Yte_S=S["Y_te"],
+#             Yp_R=R["Y_p"], Ys_R=R["Y_s"], Ycl_R=R["Y_cl"], Yte_R=R["Y_te"], Yshock_R=R["Y_shock"],
+#             fMa_S=S["f_Ma"], fMa_R=R["f_Ma"], Z_S=S["Z"], Z_R=R["Z"],
+#             rotor_extrapolated=not sol["KO_valid"], KO_iter=sol["KO_iter"],
+#             P2_bar=sol["P2"] / 1e5, M2=sol["M2"], M2R=sol["M2R"], M3=sol["M3"], M3R=sol["M3R"],
+#             beta2=sol["beta2"], alpha3=sol["alpha3"], V2=sol["V2"], W2=sol["W2"], W3=sol["W3"],
+#             Vx2=sol["Vx2"], Vx3=sol["Vx3"], T02=sol["T02"], T02R=sol["T02R"], T03=sol["T03"],
+#             U2=sol["U2"], U3=sol["U3"], r_hub_2=sol["R2h"], r_tip_2=sol["R2t"], r_mean_2=sol["R2"],
+#             r_hub_3=sol["R3h"], r_tip_3=sol["R3t"], h2=sol["h2"], h3=sol["h3"],
+#             hub_to_tip=sol["hub_to_tip"], AN2=sol["AN2"],
+#             s_c_S=S["s_c"], s_c_R=R["s_c"], H_c_S=S["H_c"], H_c_R=R["H_c"],
+#             W_stator_cool=sol["W_stator"], W_rotor_cool=sol["W_rotor"],
+#             m_cool_stator=sol["m_cool_stator"], m_cool_rotor=sol["m_cool_rotor"], mdot_in=sol["mdot_in"])
+#         return row
+
+#     csv_file = open(OPT_CSV, "w", newline="")
+#     csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+#     csv_writer.writeheader()
+
+#     # ---- time a few runs and report the expected duration ----
+#     design_cache = {}
+#     def design_at(rpm):
+#         if rpm not in design_cache:
+#             design_cache[rpm] = initial_design_analysis(RPM_limit=rpm, plot_space=False)
+#         return design_cache[rpm]
+
+#     t0 = time.time()
+#     for x in list(itertools.product(*axes.values()))[:: max(1, n_total // 20)][:20]:
+#         run_meanline(design_at(x[2]), **dict(zip(names, x)))
+#     per_run = (time.time() - t0) / 20
+#     print(f"\nDesign search: {n_total} grid points, ~{per_run*1e3:.0f} ms each "
+#           f"-> about {n_total*per_run/60:.1f} min for the grid")
+
+#     # ---- coarse grid ----
+#     rows, n_fail, t0 = [], 0, time.time()
+#     for n, x in enumerate(itertools.product(*axes.values()), 1):
+#         sol = run_meanline(design_at(x[2]), **dict(zip(names, x)))
+#         csv_writer.writerow(full_row("grid", x, sol))
+#         if feasible(sol):
+#             rows.append(record(x, sol))
+#         else:
+#             n_fail += 1
+#         if n % max(1, n_total // 10) == 0:
+#             print(f"  {n}/{n_total} points ({100*n/n_total:.0f}%), {time.time()-t0:.0f} s")
+#     print(f"  {len(rows)} feasible points, {n_fail} with no solution or failing the constraints")
+
+#     if rows:
+#         best_eta = max(rows, key=lambda r: r["eta_tt"])
+#         best_loss = min(rows, key=lambda r: r["Y_sum"])
+
+#         # ---- local refinement of the best-efficiency point ----
+#         best_ref = None
+#         if REFINE:
+#             try:
+#                 from scipy.optimize import minimize
+#                 lo = np.array([OPT_GRID[k][0] for k in names]); hi = np.array([OPT_GRID[k][1] for k in names])
+
+#                 def objective(z):                       # z is scaled to 0..1 on each variable
+#                     x = lo + np.clip(z, 0, 1) * (hi - lo)
+#                     sol = run_meanline(initial_design_analysis(RPM_limit=x[2], plot_space=False),
+#                                        **dict(zip(names, x)))
+#                     csv_writer.writerow(full_row("refine", x, sol))
+#                     return -sol["n_t2t_stage"] if feasible(sol) else 1.0
+
+#                 z0 = (np.array([best_eta[k] for k in names]) - lo) / (hi - lo)
+#                 t0 = time.time()
+#                 res = minimize(objective, z0, method="Nelder-Mead", bounds=[(0, 1)] * len(names),
+#                                options=dict(xatol=1e-3, fatol=1e-5, maxfev=400))
+#                 x = lo + np.clip(res.x, 0, 1) * (hi - lo)
+#                 sol = run_meanline(initial_design_analysis(RPM_limit=x[2], plot_space=False),
+#                                    **dict(zip(names, x)))
+#                 csv_writer.writerow(full_row("refined_best", x, sol))
+#                 if feasible(sol):
+#                     best_ref = record(x, sol)
+#                 print(f"  Refinement: {res.nfev} runs, {time.time()-t0:.0f} s")
+#             except ImportError:
+#                 print("  scipy not installed: skipping refinement")
+
+#         def show(title, r):
+#             print(f"  {title}")
+#             print(f"    alpha2 = {r['alpha2']:.2f} deg, beta3 = {r['beta3']:.2f} deg, rpm = {r['rpm']:.0f}, "
+#                   f"chords = {1e3*r['stator_chord']:.1f} / {1e3*r['rotor_chord']:.1f} mm")
+#             print(f"    eta_tt = {r['eta_tt']:.4f}, eta_ts = {r['eta_ts']:.4f}, work = {r['work']:.3f} MW, "
+#                   f"Y_S = {r['Y_S']:.4f}, Y_R = {r['Y_R']:.4f}, M3R = {r['M3R']:.2f}, AN2 = {r['AN2']:.2e}"
+#                   + ("  [rotor profile loss extrapolated]" if r["extrapolated"] else ""))
+#             at_bound = [k for k in names if np.isclose(r[k], OPT_GRID[k][0]) or np.isclose(r[k], OPT_GRID[k][1])]
+#             if at_bound:
+#                 print(f"    on a range limit: {', '.join(at_bound)} (widen the range or add a constraint)")
+
+#         print("=" * 62)
+#         print(" DESIGN SEARCH RESULT".center(62))
+#         print(f" constraints: work >= {MIN_WORK_MW} MW, AN2 <= {MAX_AN2}".center(62))
+#         print("=" * 62)
+#         show("Best efficiency (grid):", best_eta)
+#         if best_ref is not None:
+#             show("Best efficiency (refined):", best_ref)
+#         show("Lowest Y_stator + Y_rotor (grid):", best_loss)
+#         print("  Top 5 grid points by eta_tt:")
+#         for r in sorted(rows, key=lambda r: -r["eta_tt"])[:5]:
+#             print(f"    a2 {r['alpha2']:5.1f}  b3 {r['beta3']:6.1f}  rpm {r['rpm']:6.0f}  "
+#                   f"c {1e3*r['stator_chord']:4.0f}/{1e3*r['rotor_chord']:3.0f} mm  "
+#                   f"eta_tt {r['eta_tt']:.4f}  work {r['work']:.2f} MW  Y {r['Y_S']:.3f}/{r['Y_R']:.3f}")
+#         print(f"  Every evaluated point (grid + refinement, incl. failed/infeasible) saved to {OPT_CSV}")
+#         print("=" * 62)
+#     else:
+#         print("  No feasible point: relax MIN_WORK_MW / MAX_AN2 or widen the ranges.")
+#     csv_file.close()
+
+# =====================================================================================
+# 5. Combined design search (5D Latin Hypercube / Random): alpha2, beta3, rpm, chords
+# =====================================================================================
 if RUN_OPTIMIZATION:
-    import itertools, time, csv
+  import csv, time
 
-    names = list(OPT_GRID)
-    axes = {k: np.linspace(*OPT_GRID[k]) for k in names}
-    n_total = int(np.prod([len(a) for a in axes.values()]))
+  names = list(OPT_BOUNDS)
+  lo = np.array([OPT_BOUNDS[k][0] for k in names], dtype=float)
+  hi = np.array([OPT_BOUNDS[k][1] for k in names], dtype=float)
 
-    def feasible(sol):
-        if sol is None or not np.isfinite(sol["n_t2t_stage"]):
-            return False
-        if MIN_WORK_MW is not None and 1e-6 * sol["W_dot_shaft"] < MIN_WORK_MW:
-            return False
-        if MAX_AN2 is not None and sol["AN2"] > MAX_AN2:
-            return False
-        return True
+  # Generate N_SAMPLES joint 5D points in [0, 1]^5 using Latin Hypercube Sampling (with uniform fallback)
+  sample_rng = np.random.default_rng(SAMPLE_SEED)
+  try:
+    from scipy.stats import qmc
 
-    def record(x, sol):
-        return dict(zip(names, x), work=1e-6 * sol["W_dot_shaft"], eta_tt=sol["n_t2t_stage"],
-                    eta_ts=sol["n_t2s_stage"], Y_S=sol["Y_stator"], Y_R=sol["Y_rotor"],
-                    Y_sum=sol["Y_stator"] + sol["Y_rotor"], M3R=sol["M3R"], AN2=sol["AN2"],
-                    extrapolated=not sol["KO_valid"])
+    u = qmc.LatinHypercube(d=len(names), seed=sample_rng).random(n=N_SAMPLES)
+    sample_source = "lhs"
+  except ImportError:
+    u = sample_rng.random((N_SAMPLES, len(names)))
+    sample_source = "random"
 
-    # ---- full record of one evaluated point, written to OPT_CSV ----
-    CSV_FIELDS = (["source", "status"] + names +
-                  ["meets_work", "meets_AN2", "feasible",
-                   # performance
-                   "work_MW", "eta_tt", "eta_ts", "eta_tt_rotor_only", "reaction", "psi", "phi",
-                   # losses
-                   "Y_S", "Y_R", "Y_sum", "Yp_S", "Ys_S", "Yte_S", "Yp_R", "Ys_R", "Ycl_R", "Yte_R",
-                   "Yshock_R", "fMa_S", "fMa_R", "Z_S", "Z_R", "rotor_extrapolated", "KO_iter",
-                   # flow
-                   "P2_bar", "M2", "M2R", "M3", "M3R", "beta2", "alpha3", "V2", "W2", "W3", "Vx2", "Vx3",
-                   "T02", "T02R", "T03",
-                   # geometry
-                   "U2", "U3", "r_hub_2", "r_tip_2", "r_mean_2", "r_hub_3", "r_tip_3", "h2", "h3",
-                   "hub_to_tip", "AN2", "s_c_S", "s_c_R", "H_c_S", "H_c_R",
-                   # cooling and flow
-                   "W_stator_cool", "W_rotor_cool", "m_cool_stator", "m_cool_rotor", "mdot_in"])
+  samples = lo + u * (hi - lo)
 
-    def full_row(source, x, sol):
-        row = dict.fromkeys(CSV_FIELDS, "")
-        row.update(source=source, **dict(zip(names, x)))
-        if sol is None:
-            row["status"] = "no_solution"
-            row.update(meets_work=False, meets_AN2=False, feasible=False)
-            return row
-        S, R = sol["KO_stator"], sol["KO_rotor"]
-        work = 1e-6 * sol["W_dot_shaft"]
-        mw = MIN_WORK_MW is None or work >= MIN_WORK_MW
-        ma = MAX_AN2 is None or sol["AN2"] <= MAX_AN2
-        row.update(
-            status="ok" if (mw and ma) else "fails_constraint",
-            meets_work=mw, meets_AN2=ma, feasible=mw and ma,
-            work_MW=work, eta_tt=sol["n_t2t_stage"], eta_ts=sol["n_t2s_stage"],
-            eta_tt_rotor_only=sol["n_t2t"], reaction=sol["reaction"], psi=sol["psi"], phi=sol["phi"],
-            Y_S=sol["Y_stator"], Y_R=sol["Y_rotor"], Y_sum=sol["Y_stator"] + sol["Y_rotor"],
-            Yp_S=S["Y_p"], Ys_S=S["Y_s"], Yte_S=S["Y_te"],
-            Yp_R=R["Y_p"], Ys_R=R["Y_s"], Ycl_R=R["Y_cl"], Yte_R=R["Y_te"], Yshock_R=R["Y_shock"],
-            fMa_S=S["f_Ma"], fMa_R=R["f_Ma"], Z_S=S["Z"], Z_R=R["Z"],
-            rotor_extrapolated=not sol["KO_valid"], KO_iter=sol["KO_iter"],
-            P2_bar=sol["P2"] / 1e5, M2=sol["M2"], M2R=sol["M2R"], M3=sol["M3"], M3R=sol["M3R"],
-            beta2=sol["beta2"], alpha3=sol["alpha3"], V2=sol["V2"], W2=sol["W2"], W3=sol["W3"],
-            Vx2=sol["Vx2"], Vx3=sol["Vx3"], T02=sol["T02"], T02R=sol["T02R"], T03=sol["T03"],
-            U2=sol["U2"], U3=sol["U3"], r_hub_2=sol["R2h"], r_tip_2=sol["R2t"], r_mean_2=sol["R2"],
-            r_hub_3=sol["R3h"], r_tip_3=sol["R3t"], h2=sol["h2"], h3=sol["h3"],
-            hub_to_tip=sol["hub_to_tip"], AN2=sol["AN2"],
-            s_c_S=S["s_c"], s_c_R=R["s_c"], H_c_S=S["H_c"], H_c_R=R["H_c"],
-            W_stator_cool=sol["W_stator"], W_rotor_cool=sol["W_rotor"],
-            m_cool_stator=sol["m_cool_stator"], m_cool_rotor=sol["m_cool_rotor"], mdot_in=sol["mdot_in"])
-        return row
+  step_groups = [
+      ([names.index("alpha2"), names.index("beta3")], ANGLES_STEP),
+      ([names.index("rpm")], RPM_STEP),
+      ([names.index("stator_chord"), names.index("rotor_chord")], CHORD_STEP),
+  ]
 
-    csv_file = open(OPT_CSV, "w", newline="")
+  for col_indices, step in step_groups:
+    if step is not None and step > 0:
+      for idx in col_indices:
+        samples[:, idx] = np.clip(
+            np.round(samples[:, idx] / step) * step,
+            lo[idx],
+            hi[idx],
+        )
+
+  n_total = len(samples)
+
+  def feasible(sol):
+    if sol is None or not np.isfinite(sol["n_t2t_stage"]):
+      return False
+    if MIN_WORK_MW is not None and 1e-6 * sol["W_dot_shaft"] < MIN_WORK_MW:
+      return False
+    if MAX_AN2 is not None and sol["AN2"] > MAX_AN2:
+      return False
+    return True
+
+  def record(x, sol):
+    return dict(
+        zip(names, x),
+        work=1e-6 * sol["W_dot_shaft"],
+        eta_tt=sol["n_t2t_stage"],
+        eta_ts=sol["n_t2s_stage"],
+        Y_S=sol["Y_stator"],
+        Y_R=sol["Y_rotor"],
+        Y_sum=sol["Y_stator"] + sol["Y_rotor"],
+        M3R=sol["M3R"],
+        AN2=sol["AN2"],
+        extrapolated=not sol["KO_valid"],
+    )
+
+  CSV_FIELDS = (
+      ["source", "status"]
+      + names
+      + [
+          "meets_work",
+          "meets_AN2",
+          "feasible",
+          "work_MW",
+          "eta_tt",
+          "eta_ts",
+          "eta_tt_rotor_only",
+          "reaction",
+          "psi",
+          "phi",
+          "Y_S",
+          "Y_R",
+          "Y_sum",
+          "Yp_S",
+          "Ys_S",
+          "Yte_S",
+          "Yp_R",
+          "Ys_R",
+          "Ycl_R",
+          "Yte_R",
+          "Yshock_R",
+          "fMa_S",
+          "fMa_R",
+          "Z_S",
+          "Z_R",
+          "rotor_extrapolated",
+          "KO_iter",
+          "P2_bar",
+          "M2",
+          "M2R",
+          "M3",
+          "M3R",
+          "beta2",
+          "alpha3",
+          "V2",
+          "W2",
+          "W3",
+          "Vx2",
+          "Vx3",
+          "T02",
+          "T02R",
+          "T03",
+          "U2",
+          "U3",
+          "r_hub_2",
+          "r_tip_2",
+          "r_mean_2",
+          "r_hub_3",
+          "r_tip_3",
+          "h2",
+          "h3",
+          "hub_to_tip",
+          "AN2",
+          "s_c_S",
+          "s_c_R",
+          "H_c_S",
+          "H_c_R",
+          "W_stator_cool",
+          "W_rotor_cool",
+          "m_cool_stator",
+          "m_cool_rotor",
+          "mdot_in",
+      ]
+  )
+
+  def full_row(source, x, sol):
+    row = dict.fromkeys(CSV_FIELDS, "")
+    row.update(source=source, **dict(zip(names, x)))
+    if sol is None:
+      row["status"] = "no_solution"
+      row.update(meets_work=False, meets_AN2=False, feasible=False)
+      return row
+    S, R = sol["KO_stator"], sol["KO_rotor"]
+    work = 1e-6 * sol["W_dot_shaft"]
+    mw = MIN_WORK_MW is None or work >= MIN_WORK_MW
+    ma = MAX_AN2 is None or sol["AN2"] <= MAX_AN2
+    row.update(
+        status="ok" if (mw and ma) else "fails_constraint",
+        meets_work=mw,
+        meets_AN2=ma,
+        feasible=mw and ma,
+        work_MW=work,
+        eta_tt=sol["n_t2t_stage"],
+        eta_ts=sol["n_t2s_stage"],
+        eta_tt_rotor_only=sol["n_t2t"],
+        reaction=sol["reaction"],
+        psi=sol["psi"],
+        phi=sol["phi"],
+        Y_S=sol["Y_stator"],
+        Y_R=sol["Y_rotor"],
+        Y_sum=sol["Y_stator"] + sol["Y_rotor"],
+        Yp_S=S["Y_p"],
+        Ys_S=S["Y_s"],
+        Yte_S=S["Y_te"],
+        Yp_R=R["Y_p"],
+        Ys_R=R["Y_s"],
+        Ycl_R=R["Y_cl"],
+        Yte_R=R["Y_te"],
+        Yshock_R=R["Y_shock"],
+        fMa_S=S["f_Ma"],
+        fMa_R=R["f_Ma"],
+        Z_S=S["Z"],
+        Z_R=R["Z"],
+        rotor_extrapolated=not sol["KO_valid"],
+        KO_iter=sol["KO_iter"],
+        P2_bar=sol["P2"] / 1e5,
+        M2=sol["M2"],
+        M2R=sol["M2R"],
+        M3=sol["M3"],
+        M3R=sol["M3R"],
+        beta2=sol["beta2"],
+        alpha3=sol["alpha3"],
+        V2=sol["V2"],
+        W2=sol["W2"],
+        W3=sol["W3"],
+        Vx2=sol["Vx2"],
+        Vx3=sol["Vx3"],
+        T02=sol["T02"],
+        T02R=sol["T02R"],
+        T03=sol["T03"],
+        U2=sol["U2"],
+        U3=sol["U3"],
+        r_hub_2=sol["R2h"],
+        r_tip_2=sol["R2t"],
+        r_mean_2=sol["R2"],
+        r_hub_3=sol["R3h"],
+        r_tip_3=sol["R3t"],
+        h2=sol["h2"],
+        h3=sol["h3"],
+        hub_to_tip=sol["hub_to_tip"],
+        AN2=sol["AN2"],
+        s_c_S=S["s_c"],
+        s_c_R=R["s_c"],
+        H_c_S=S["H_c"],
+        H_c_R=R["H_c"],
+        W_stator_cool=sol["W_stator"],
+        W_rotor_cool=sol["W_rotor"],
+        m_cool_stator=sol["m_cool_stator"],
+        m_cool_rotor=sol["m_cool_rotor"],
+        mdot_in=sol["mdot_in"],
+    )
+    return row
+
+  design_cache = {}
+
+  def design_at(rpm):
+    if rpm not in design_cache:
+      design_cache[rpm] = initial_design_analysis(
+          RPM_limit=rpm, plot_space=False
+      )
+    return design_cache[rpm]
+
+  with open(OPT_CSV, "w", newline="") as csv_file:
     csv_writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
     csv_writer.writeheader()
 
-    # ---- time a few runs and report the expected duration ----
-    design_cache = {}
-    def design_at(rpm):
-        if rpm not in design_cache:
-            design_cache[rpm] = initial_design_analysis(RPM_limit=rpm, plot_space=False)
-        return design_cache[rpm]
-
+    # Warm-up timing estimate
+    probe = samples[:: max(1, n_total // 20)][:20]
     t0 = time.time()
-    for x in list(itertools.product(*axes.values()))[:: max(1, n_total // 20)][:20]:
-        run_meanline(design_at(x[2]), **dict(zip(names, x)))
-    per_run = (time.time() - t0) / 20
-    print(f"\nDesign search: {n_total} grid points, ~{per_run*1e3:.0f} ms each "
-          f"-> about {n_total*per_run/60:.1f} min for the grid")
+    for x in probe:
+      run_meanline(design_at(x[rpm_idx]), **dict(zip(names, x)))
+    per_run = (time.time() - t0) / len(probe)
+    print(
+        f"\nDesign search ({sample_source.upper()}): {n_total:,} joint 5D points, "
+        f"~{per_run*1e3:.0f} ms each -> about {n_total*per_run/60:.1f} min"
+    )
 
-    # ---- coarse grid ----
     rows, n_fail, t0 = [], 0, time.time()
-    for n, x in enumerate(itertools.product(*axes.values()), 1):
-        sol = run_meanline(design_at(x[2]), **dict(zip(names, x)))
-        csv_writer.writerow(full_row("grid", x, sol))
-        if feasible(sol):
-            rows.append(record(x, sol))
-        else:
-            n_fail += 1
-        if n % max(1, n_total // 10) == 0:
-            print(f"  {n}/{n_total} points ({100*n/n_total:.0f}%), {time.time()-t0:.0f} s")
-    print(f"  {len(rows)} feasible points, {n_fail} with no solution or failing the constraints")
+    for n, x in enumerate(samples, 1):
+      sol = run_meanline(design_at(x[rpm_idx]), **dict(zip(names, x)))
+      csv_writer.writerow(full_row(sample_source, x, sol))
+      if feasible(sol):
+        rows.append(record(x, sol))
+      else:
+        n_fail += 1
+      if n % max(1, n_total // 10) == 0:
+        print(
+            f"  {n:,}/{n_total:,} points ({100*n/n_total:.0f}%), "
+            f"{time.time()-t0:.0f} s"
+        )
+
+    print(
+        f"  {len(rows):,} feasible points, {n_fail:,} with no solution or"
+        " failing constraints"
+    )
 
     if rows:
-        best_eta = max(rows, key=lambda r: r["eta_tt"])
-        best_loss = min(rows, key=lambda r: r["Y_sum"])
+      best_eta = max(rows, key=lambda r: r["eta_tt"])
+      best_loss = min(rows, key=lambda r: r["Y_sum"])
 
-        # ---- local refinement of the best-efficiency point ----
-        best_ref = None
-        if REFINE:
-            try:
-                from scipy.optimize import minimize
-                lo = np.array([OPT_GRID[k][0] for k in names]); hi = np.array([OPT_GRID[k][1] for k in names])
+      best_ref = None
+      if REFINE:
+        try:
+          from scipy.optimize import minimize
 
-                def objective(z):                       # z is scaled to 0..1 on each variable
-                    x = lo + np.clip(z, 0, 1) * (hi - lo)
-                    sol = run_meanline(initial_design_analysis(RPM_limit=x[2], plot_space=False),
-                                       **dict(zip(names, x)))
-                    csv_writer.writerow(full_row("refine", x, sol))
-                    return -sol["n_t2t_stage"] if feasible(sol) else 1.0
+          def objective(z):
+            x = lo + np.clip(z, 0, 1) * (hi - lo)
+            sol = run_meanline(
+                initial_design_analysis(RPM_limit=x[rpm_idx], plot_space=False),
+                **dict(zip(names, x)),
+            )
+            csv_writer.writerow(full_row("refine", x, sol))
+            return -sol["n_t2t_stage"] if feasible(sol) else 1.0
 
-                z0 = (np.array([best_eta[k] for k in names]) - lo) / (hi - lo)
-                t0 = time.time()
-                res = minimize(objective, z0, method="Nelder-Mead", bounds=[(0, 1)] * len(names),
-                               options=dict(xatol=1e-3, fatol=1e-5, maxfev=400))
-                x = lo + np.clip(res.x, 0, 1) * (hi - lo)
-                sol = run_meanline(initial_design_analysis(RPM_limit=x[2], plot_space=False),
-                                   **dict(zip(names, x)))
-                csv_writer.writerow(full_row("refined_best", x, sol))
-                if feasible(sol):
-                    best_ref = record(x, sol)
-                print(f"  Refinement: {res.nfev} runs, {time.time()-t0:.0f} s")
-            except ImportError:
-                print("  scipy not installed: skipping refinement")
+          z0 = (np.array([best_eta[k] for k in names]) - lo) / (hi - lo)
+          t0 = time.time()
+          res = minimize(
+              objective,
+              z0,
+              method="Nelder-Mead",
+              bounds=[(0, 1)] * len(names),
+              options=dict(xatol=1e-3, fatol=1e-5, maxfev=400),
+          )
+          x = lo + np.clip(res.x, 0, 1) * (hi - lo)
+          sol = run_meanline(
+              initial_design_analysis(RPM_limit=x[rpm_idx], plot_space=False),
+              **dict(zip(names, x)),
+          )
+          csv_writer.writerow(full_row("refined_best", x, sol))
+          if feasible(sol):
+            best_ref = record(x, sol)
+          print(f"  Refinement: {res.nfev} runs, {time.time()-t0:.0f} s")
+        except ImportError:
+          print("  scipy not installed: skipping refinement")
 
-        def show(title, r):
-            print(f"  {title}")
-            print(f"    alpha2 = {r['alpha2']:.2f} deg, beta3 = {r['beta3']:.2f} deg, rpm = {r['rpm']:.0f}, "
-                  f"chords = {1e3*r['stator_chord']:.1f} / {1e3*r['rotor_chord']:.1f} mm")
-            print(f"    eta_tt = {r['eta_tt']:.4f}, eta_ts = {r['eta_ts']:.4f}, work = {r['work']:.3f} MW, "
-                  f"Y_S = {r['Y_S']:.4f}, Y_R = {r['Y_R']:.4f}, M3R = {r['M3R']:.2f}, AN2 = {r['AN2']:.2e}"
-                  + ("  [rotor profile loss extrapolated]" if r["extrapolated"] else ""))
-            at_bound = [k for k in names if np.isclose(r[k], OPT_GRID[k][0]) or np.isclose(r[k], OPT_GRID[k][1])]
-            if at_bound:
-                print(f"    on a range limit: {', '.join(at_bound)} (widen the range or add a constraint)")
+      def show(title, r):
+        print(f"  {title}")
+        print(
+            f"    alpha2 = {r['alpha2']:.2f} deg, beta3 = {r['beta3']:.2f} deg,"
+            f" rpm = {r['rpm']:.0f}, chords = {1e3*r['stator_chord']:.1f} /"
+            f" {1e3*r['rotor_chord']:.1f} mm"
+        )
+        print(
+            f"    eta_tt = {r['eta_tt']:.4f}, eta_ts = {r['eta_ts']:.4f}, work"
+            f" = {r['work']:.3f} MW, Y_S = {r['Y_S']:.4f}, Y_R ="
+            f" {r['Y_R']:.4f}, M3R = {r['M3R']:.2f}, AN2 = {r['AN2']:.2e}"
+            + ("  [rotor profile loss extrapolated]" if r["extrapolated"] else "")
+        )
 
-        print("=" * 62)
-        print(" DESIGN SEARCH RESULT".center(62))
-        print(f" constraints: work >= {MIN_WORK_MW} MW, AN2 <= {MAX_AN2}".center(62))
-        print("=" * 62)
-        show("Best efficiency (grid):", best_eta)
-        if best_ref is not None:
-            show("Best efficiency (refined):", best_ref)
-        show("Lowest Y_stator + Y_rotor (grid):", best_loss)
-        print("  Top 5 grid points by eta_tt:")
-        for r in sorted(rows, key=lambda r: -r["eta_tt"])[:5]:
-            print(f"    a2 {r['alpha2']:5.1f}  b3 {r['beta3']:6.1f}  rpm {r['rpm']:6.0f}  "
-                  f"c {1e3*r['stator_chord']:4.0f}/{1e3*r['rotor_chord']:3.0f} mm  "
-                  f"eta_tt {r['eta_tt']:.4f}  work {r['work']:.2f} MW  Y {r['Y_S']:.3f}/{r['Y_R']:.3f}")
-        print(f"  Every evaluated point (grid + refinement, incl. failed/infeasible) saved to {OPT_CSV}")
-        print("=" * 62)
+      print("=" * 62)
+      print(" DESIGN SEARCH RESULT".center(62))
+      print(
+          f" constraints: work >= {MIN_WORK_MW} MW, AN2 <= {MAX_AN2}".center(62)
+      )
+      print("=" * 62)
+      show(f"Best efficiency ({sample_source.upper()}):", best_eta)
+      if best_ref is not None:
+        show("Best efficiency (refined):", best_ref)
+      show(f"Lowest Y_stator + Y_rotor ({sample_source.upper()}):", best_loss)
+      print(
+          f"  Every evaluated point saved to {OPT_CSV}"
+      )
+      print("=" * 62)
     else:
-        print("  No feasible point: relax MIN_WORK_MW / MAX_AN2 or widen the ranges.")
-    csv_file.close()
+      print(
+          "  No feasible point: relax MIN_WORK_MW / MAX_AN2 or widen OPT_BOUNDS."
+      )
 
 # =====================================================================================
 # Initial design plot at the chosen design point (same speed, angles and blades as above)
