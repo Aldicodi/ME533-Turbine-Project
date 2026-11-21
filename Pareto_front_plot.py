@@ -104,7 +104,7 @@ def print_and_save_final_design(
   row = df.loc[design_id]
   col_width = max(len(str(col)) for col in df.columns)
   print(f"\n{'=' * 62}")
-  print(f" FINAL DESIGN #{design_id} (Full CSV Row)")
+  print(f" FINAL DESIGN #{design_id} ")
   print(f"{'=' * 62}")
   for col, val in row.items():
     print(f"  {str(col):<{col_width}} : {val}")
@@ -130,7 +130,7 @@ def plot_3d_pareto_surface(
 
   ax.scatter(
       ok[cols[0]], ok[cols[1]], ok[cols[2]],
-      c="lightgray", s=8, alpha=0.3, label="status == 'ok'",
+      c="lightgray", s=8, alpha=0.3, label="Feasible Designs",
   )
   ax.scatter(
       pareto_pts[cols[0]], pareto_pts[cols[1]], pareto_pts[cols[2]],
