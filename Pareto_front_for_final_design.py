@@ -91,28 +91,28 @@ def print_top_pareto_candidates(
 #         .to_string(index=True)
 #     )
 
-def print_and_save_final_design(
-    csv_path: str, design_id: int, out_csv: str = FINAL_DESIGN_CSV
-):
-  df = pd.read_csv(csv_path)
-  if design_id not in df.index:
-    raise KeyError(f"Design index {design_id} not found in {csv_path}.")
+# def print_and_save_final_design(
+#     csv_path: str, design_id: int, out_csv: str = FINAL_DESIGN_CSV
+# ):
+#   df = pd.read_csv(csv_path)
+#   if design_id not in df.index:
+#     raise KeyError(f"Design index {design_id} not found in {csv_path}.")
 
-  selected_df = df.loc[[design_id]].copy()
-  selected_df.to_csv(out_csv, index=True)
+  # selected_df = df.loc[[design_id]].copy()
+  # selected_df.to_csv(out_csv, index=True)
 
-  row = df.loc[design_id]
-  col_width = max(len(str(col)) for col in df.columns)
-  print(f"\n{'=' * 62}")
-  print(f" FINAL DESIGN #{design_id} ")
-  print(f"{'=' * 62}")
-  for col, val in row.items():
-    print(f"  {str(col):<{col_width}} : {val}")
-  print(f"{'=' * 62}")
-  print(f"Saved final design to: {out_csv}")
+  # row = df.loc[design_id]
+  # col_width = max(len(str(col)) for col in df.columns)
+  # print(f"\n{'=' * 62}")
+  # print(f" FINAL DESIGN #{design_id} ")
+  # print(f"{'=' * 62}")
+  # for col, val in row.items():
+  #   print(f"  {str(col):<{col_width}} : {val}")
+  # print(f"{'=' * 62}")
+  # print(f"Saved final design to: {out_csv}")
 
 def plot_3d_pareto_surface(
-    csv_path: str, cols: list[str], maximize: list[bool]
+    csv_path: str, cols: list[str], maximize: list[bool], final_design_id: None,
 ):
   df = pd.read_csv(csv_path)
   ok = df[df["status"].astype(str).str.strip().str.lower() == "ok"].dropna(
@@ -130,25 +130,32 @@ def plot_3d_pareto_surface(
 
   ax.scatter(
       ok[cols[0]], ok[cols[1]], ok[cols[2]],
-      c="lightgray", s=8, alpha=0.3, label="Feasible Designs",
+      c="gray", s=8, alpha=0.3, label="Feasible Designs",
   )
   ax.scatter(
       pareto_pts[cols[0]], pareto_pts[cols[1]], pareto_pts[cols[2]],
-      c="crimson", s=24, label="Pareto points",
+      c="red", s=12, label="Pareto points",
   )
 
   if len(surf_pts) >= 3:
     tri = Delaunay(surf_pts[[cols[0], cols[1]]].to_numpy())
     ax.plot_trisurf(
         surf_pts[cols[0]], surf_pts[cols[1]], surf_pts[cols[2]],
-        triangles=tri.simplices,
-        cmap="coolwarm", alpha=0.65, #edgecolor="k", linewidth=0.25,
+        triangles=tri.simplices, color="red", alpha=0.1
     )
 
-  ax.set_xlabel(cols[0])
-  ax.set_ylabel(cols[1])
-  ax.set_zlabel(cols[2])
-  ax.set_title(f"3D Pareto Surface: {', '.join(cols)}")
+  if final_design_id:
+    selected_df = df.loc[[final_design_id]].copy()
+
+    ax.scatter(
+          selected_df[cols[0]], selected_df[cols[1]], selected_df[cols[2]],
+          c="k", s=50, label="Final Design",
+      )
+
+  ax.set_xlabel("Work Extraction [MW]")
+  ax.set_ylabel("Total-to-Total Efficiency [-]")
+  ax.set_zlabel("Structural Coefficient AN$^2$ [m$^2$rpm$^2$]")
+  ax.view_init(elev=22.0, azim=40.0)
   ax.legend()
   plt.tight_layout()
   plt.show()
@@ -156,8 +163,8 @@ def plot_3d_pareto_surface(
   return pareto_pts
 
 if __name__ == "__main__":
-    pareto_df = plot_3d_pareto_surface(CSV_PATH, COLS_3D, MAXIMIZE_3D)
+    pareto_df = plot_3d_pareto_surface(CSV_PATH, COLS_3D, MAXIMIZE_3D, SELECTED_DESIGN_ID)
     print_top_pareto_candidates(
       pareto_df, COLS_3D, MAXIMIZE_3D, top_n=TOP_N, exclude_extrapolated=False
   )
-    print_and_save_final_design(CSV_PATH, SELECTED_DESIGN_ID, FINAL_DESIGN_CSV)
+    #print_and_save_final_design(CSV_PATH, SELECTED_DESIGN_ID, FINAL_DESIGN_CSV)

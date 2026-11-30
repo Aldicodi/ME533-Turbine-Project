@@ -62,6 +62,7 @@ def dimensionless_scaling(
     mdot_test=4.0,        # [kg/s] Achievable facility mass flow
     T02_test=1090.0,      # [K] Max achievable facility total temperature
     D_test=1.0,           # [m] Test rig reference tip diameter
+    P3_limit=1e4,         # [Pa] Test rig minimum back pressure
     n_prop_iter=5,
     priority=None,
     verbose=True,
@@ -75,16 +76,20 @@ def dimensionless_scaling(
 
     # ---------------- True Conditions (from final_design.csv) ----------------
     swirl_deg = float(row["beta2"])
-    mdot_true = float(row["mdot_in"] + row["m_cool_stator"])
-    P02_true = float(row["P02"] * 1e5)
-    P03_true = float(row["P03"] * 1e5)
-    T02_true = float(row["T02"])
+    alpha2 = float(row["alpha2"])
+    alpha3 = float(row["alpha3"])
+    mdot_true = float(row["mdot_in"] + row["m_cool_stator"] + row["m_cool_rotor"])
+    P02_true = float(row["P02R"] * 1e5)
+    P03_true = float(row["P03R"] * 1e5)
+    P3_true = float(row["P3"] * 1e5)
+    T02_true = float(row["T02R"])
     rpm_true = float(row["rpm"])
     N_true = rpm_true * 2.0 * math.pi / 60.0
     D_true = float(2.0 * row["r_tip_2"])
     h_true = float(row["h2"])
     c_true = float(row["rotor_chord"])
     phi_true = float(row["phi"])
+    psi_true = float(row["psi"])
     gamma_true, mu_true = float(row["gamma2"]), float(row["mu2"])
 
     # ---------------- Dimensionless Groups (True) ----------------
@@ -120,7 +125,7 @@ def dimensionless_scaling(
         Wx_test = st_test["Wx"]
         mu_test = st_test["mu"]
         T_test = st_test["T"]
-        P_test = st_test["P"]
+        P_test = st_test["P"] if st_test["P"] >= P3_limit else P3_limit
         rho_test = st_test["rho"]
         MR_test = st_test["MR"]
 
@@ -142,10 +147,10 @@ def dimensionless_scaling(
             Wx_test = phi_test * U_test
             W_test = Wx_test / math.cos(math.radians(swirl_deg))
             k = W_test**2 / (gamma_test * R_AIR * T02_test)
-            MR_test = k / (1 - (gamma_test - 1) / 2  * k)
+            MR_test = math.sqrt(k / (1 - (gamma_test - 1) / 2  * k))
             T_test = T02_test / (1 + (gamma_test - 1) / 2 * MR_test**2)
-            rho_test = mdot_test / Wx_test * A_test
-            P_test = rho_test * R_AIR * T_test
+            rho_test = mdot_test / (Wx_test * A_test)
+            P_test = rho_test * R_AIR * T_test if rho_test * R_AIR * T_test >= P3_limit else P3_limit
             gamma_new, _, mu_test = _gas_props(T_test, P_test)
         
         P02_test = P_test * (T02_test / T_test)**(gamma_test / (gamma_test - 1))
@@ -159,16 +164,18 @@ def dimensionless_scaling(
     pi_c_test = c_test / D_test
     pi_re_test = N_test * D_test**2 / mu_test
 
+    psi_test = U_test * Wx_test * (math.tan(math.radians(alpha2)) - math.tan(math.radians(alpha3))) / U_test**2
+
     results = dict(
         mdot_true=mdot_true, P02_true=P02_true, P03_true=P03_true, T02_true=T02_true,
-        N_true=N_true, rpm_true=rpm_true, D_true=D_true, h_true=h_true, c_true=c_true, phi_teu=phi_true, gamma_true=gamma_true,
+        N_true=N_true, rpm_true=rpm_true, D_true=D_true, h_true=h_true, c_true=c_true, phi_true=phi_true, psi_true=psi_true, gamma_true=gamma_true,
         pi_mdot=pi_mdot, pi_pr=pi_pr, pi_mach=pi_mach, pi_gamma=pi_gamma, pi_h=pi_h, pi_c=pi_c, pi_re=pi_re,
         mdot_test=mdot_test, P02_test=P02_test, P03_test=P03_test, T02_test=T02_test,
         T_test=T_test, P_test=P_test, rho_test=rho_test, mu_test=mu_test,
         N_test=N_test, rpm_test=rpm_test, D_test=D_test, h_test=h_test, c_test=c_test,
         A_test=A_test, rm_test=rm_test, U_test=U_test, phi_test=phi_test,
         pi_mdot_test=pi_mdot_test, pi_pr_test=pi_pr_test, pi_mach_test=pi_mach_test,
-        pi_gamma_test=pi_gamma_test, pi_h_test=pi_h_test, pi_c_test=pi_c_test, pi_re_test=pi_re_test,
+        pi_gamma_test=pi_gamma_test, pi_h_test=pi_h_test, pi_c_test=pi_c_test, pi_re_test=pi_re_test, psi_test=psi_test,
     )
 
     if verbose:
@@ -192,18 +199,20 @@ def dimensionless_scaling(
             ("Pi c [-]", pi_c, pi_c_test, "{:.5f}", chk(pi_c, pi_c_test)),
             ("Pi Re [-]", pi_re, pi_re_test, "{:.3e}", chk(pi_re, pi_re_test)),
             ("Flow coef. phi [-]", phi_true, phi_test, "{:.4f}", chk(phi_true, phi_test)),
+            ("Engine representative loading coef. phi [-]", psi_true, psi_test, "{:.4f}", chk(psi_true, psi_test)),
         ]:
             print(f"{label:<{w0}}  {fmt.format(vt):>{w1}}  {fmt.format(vs):>{w2}}  {flag:>5}")
         print(line)
         print("Tunnel & Geometry")
         for label, vt, vs, fmt in [
-            ("P02 [kPa]", P02_true / 1e5, P02_test / 1e3, "{:.4f}"),
+            ("P02 [kPa]", P02_true * 1e-4, P02_test * 1e-3, "{:.4f}"),
             ("T02 [K]", T02_true, T02_test, "{:.2f}"),
-            ("P03 [kPa]", P03_true / 1e5, P03_test / 1e3, "{:.4f}"),
+            ("P03 [kPa]", P03_true * 1e-4, P03_test * 1e-3, "{:.4f}"),
             ("Mass flow [kg/s]", mdot_true, mdot_test, "{:.4f}"),
             ("Outer diameter [m]", D_true, D_test, "{:.4f}"),
             ("Blade height [m]", h_true, h_test, "{:.5f}"),
             ("Chord [m]", c_true, c_test, "{:.5f}"),
+            ("Hub-to-tip ratio [-]", float(row["hub_to_tip"]), r_hub_test/r_tip_test, "{:.4f}"),
             ("Tip radius [m]", float(row["r_tip_2"]), r_tip_test, "{:.4f}"),
             ("Mean radius [m]", float(row["r_mean_2"]), rm_test, "{:.4f}"),
             ("Hub radius [m]", float(row["r_hub_2"]), r_hub_test, "{:.4f}"),
@@ -219,7 +228,7 @@ def dimensionless_scaling(
             ("V [m/s]", float(row["W2"]), W_test, "{:.2f}"),
             ("beta2 [deg]", swirl_deg, swirl_deg, "{:.2f}"),
             ("Static T [K]", float(row["T2"]), T_test, "{:.2f}"),
-            ("Static P [kPa]", float(row["P2_bar"]), P_test / 1e3, "{:.4f}"),
+            ("Static P [kPa]", float(row["P2_bar"]) / 10, P_test * 1e-3, "{:.4f}"),
             ("Static rho [kg/m3]", rho_true, rho_test, "{:.4f}"),
             ("Mach [-]", float(row["M2R"]), MR_test, "{:.4f}"),
         ]:
@@ -227,7 +236,6 @@ def dimensionless_scaling(
         print(line)
 
     return results
-
 
 if __name__ == "__main__":
     # Priority: selection to prioritize Pi_mdot dimensionless group (priority="Pi mdot") or the flow coefficient (priority=None DEFAULT)
