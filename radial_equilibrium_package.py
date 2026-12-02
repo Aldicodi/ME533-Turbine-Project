@@ -2,6 +2,7 @@ import numpy as np
 import cantera as ct
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+from scipy.optimize import brentq
 
 ###################################################################################################
 #                             Awesome radial equilibrium code                                     #
@@ -53,26 +54,46 @@ def build_station(r, vx, vt, omega, h0, P_m, im):
     alpha = np.degrees(np.arctan2(vt, vx))
     beta  = np.degrees(np.arctan2(wt, vx))
 
-    # Build static reference state array
     gas = ct.Solution('air.yaml')
-    gas.HP = (h0[im] - (v[im]**2) / 2), P_m
-    states = ct.SolutionArray(gas, shape=r.size)
-    s_m = states[im].entropy_mass
+    gas.HP = (h0[im] - v[im]**2 / 2), P_m
+    s_m = gas.entropy_mass
 
-    # Some radial equlibirum here to get static state using static h and equal s... anchoring at meanline and assuming ds/dr = 0
-    h = h0 - (v**2) / 2
-    states.HS = h, np.full(r.size, s_m)
+    def state_at(h_target):
+        """Return (T, p, rho, a) with enthalpy h_target and entropy s_m."""
+        def f(P):
+            gas.HP = h_target, P
+            return gas.entropy_mass - s_m
+        P = brentq(f, 0.05 * P_m, 20 * P_m, xtol=1e-3)
+        gas.HP = h_target, P
+        return gas.T, gas.P, gas.density, gas.sound_speed
 
-    # Now that the state is defined, populate everything else
-    T = states.T.copy()
-    a = states.sound_speed.copy()
-    p = states.P.copy()
-    rho = states.density.copy()
+    h = h0 - v**2 / 2
+    st = np.array([state_at(hi) for hi in h])      # static states
+    T, p, rho, a = st.T                             # columns -> arrays
+    so = np.array([state_at(h0i) for h0i in h0])    # stagnation states
+    T0, p0 = so[:, 0], so[:, 1]
 
-    # Build stagnation states as well for convenience
-    states.HS = h0, np.full(r.size, s_m)
-    p0 = states.pressure
-    T0 = states.temperature
+
+#    # Build static reference state array
+#    gas = ct.Solution('air.yaml')
+#    gas.HP = (h0[im] - (v[im]**2) / 2), P_m
+#    states = ct.SolutionArray(gas, shape=r.size)
+#    s_m = states[im].entropy_mass
+#
+#    # Some radial equlibirum here to get static state using static h and equal s... anchoring at meanline and assuming ds/dr = 0
+#    h = h0 - (v**2) / 2
+#    states.HS = h, np.full(r.size, s_m)
+#
+#    # Now that the state is defined, populate everything else
+#    T = states.T.copy()
+#    a = states.sound_speed.copy()
+#    p = states.P.copy()
+#    rho = states.density.copy()
+#
+#    # Build stagnation states as well for convenience
+#    states.HS = h0, np.full(r.size, s_m)
+#    p0 = states.P
+#    T0 = states.T
 
     return dict(
         r=r,          # radius [m]
@@ -303,6 +324,86 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
                    f"swirl: station 2 = {torsion_law_2}, station 3 = {torsion_law_3}"))
         fig_tri.write_html(f"radial_eq_outputs/velocity_triangles_hub_mean_tip_{torsion_law_2}-{torsion_law_3}_{plot_name_modifier}.html", auto_open=False)
 
+    # ---- 6b. Compact plot: hub / mean / tip overlaid, one tile per station ---
+        # Same vertex convention as above:  A=(0,0), B=(0,u), C=(vx, v_theta)
+        #   A -> B : u,   A -> C : v,   B -> C : w = v - u
+        # The meanline is drawn opaque with magnitudes. Hub and tip are drawn
+        # semi-transparent and get a small tag at their C vertex.
+        RGB = {"v": (65, 105, 225), "u": (128, 128, 128), "w": (220, 20, 60)}
+        ALPHA_SPAN = 0.35            # opacity of hub / tip triangles
+        mean_k = len(sel) // 2       # middle entry of `sel` is the meanline
+
+        def rgba(key, a=1.0):
+            r, g, b = RGB[key]
+            return f"rgba({r},{g},{b},{a})"
+
+        def cond_line(s, i, lab):
+            return (f"{lab}: α={s['alpha'][i]:.1f}°  β={s['beta'][i]:.1f}°  "
+                    f"M={s['M'][i]:.2f}  M<sub>rel</sub>={s['Mrel'][i]:.2f}")
+
+        titles_c = [f"<b>{nm}</b><br>" + "<br>".join(cond_line(s, i, lab) for i, lab in sel)
+                    for nm, s in rows]
+        fig_cmp = make_subplots(rows=1, cols=2, subplot_titles=titles_c,
+                                horizontal_spacing=0.10)
+        for ann in fig_cmp.layout.annotations:          # only subplot titles exist here
+            ann.font = dict(size=11)
+
+        def add_arrow_c(col, x0, y0, x1, y1, color, width, label=None, label_color=None):
+            """Arrow in DATA coordinates of tile `col` (1 or 2)."""
+            ax_id = "" if col == 1 else str(col)
+            xr, yr = f"x{ax_id}", f"y{ax_id}"
+            fig_cmp.add_annotation(x=x1, y=y1, ax=x0, ay=y0, xref=xr, yref=yr,
+                                   axref=xr, ayref=yr, text="", showarrow=True,
+                                   arrowhead=2, arrowsize=1.1, arrowwidth=width,
+                                   arrowcolor=color)
+            if label is not None:
+                fig_cmp.add_annotation(x=(x0 + x1) / 2, y=(y0 + y1) / 2, xref=xr, yref=yr,
+                                       text=f"<b>{label}</b>", showarrow=False,
+                                       font=dict(color=label_color or color, size=13),
+                                       yshift=10)
+
+        for ci, (nm, s) in enumerate(rows, start=1):
+            ax_id = "" if ci == 1 else str(ci)
+            xr, yr = f"x{ax_id}", f"y{ax_id}"
+            # hub/tip first, meanline last so it is drawn on top
+            order = [k for k in range(len(sel)) if k != mean_k] + [mean_k]
+            for k in order:
+                i, lab = sel[k]
+                vx_, vt_, u_ = s["vx"][i], s["vt"][i], s["u"][i]
+                is_mean = (k == mean_k)
+                a  = 1.0 if is_mean else ALPHA_SPAN
+                lw = 2.0 if is_mean else 1.5
+
+                add_arrow_c(ci, 0, 0, vx_, vt_, rgba("v", a), lw,
+                            f"v = {s['v'][i]:.0f}" if is_mean else None)
+                add_arrow_c(ci, 0, 0, 0, u_, rgba("u", a), lw,
+                            f"u = {u_:.0f}" if is_mean else None)
+                add_arrow_c(ci, 0, u_, vx_, vt_, rgba("w", a), lw,
+                            f"w = {s['w'][i]:.0f}" if is_mean else None)
+
+                if not is_mean:
+                    # small, unobtrusive hub/tip tag next to the C vertex
+                    fig_cmp.add_annotation(x=vx_, y=vt_, xref=xr, yref=yr, text=lab,
+                                           showarrow=False, xanchor="left", xshift=6,
+                                           font=dict(size=10, color="rgba(90,90,90,0.75)"))
+
+                # Invisible-ish markers so autorange includes every vertex
+                fig_cmp.add_trace(go.Scatter(x=[0, 0, vx_], y=[0, u_, vt_], mode="markers",
+                                             marker=dict(size=3, color="black", opacity=a),
+                                             showlegend=False, hoverinfo="skip"),
+                                  row=1, col=ci)
+
+            fig_cmp.update_yaxes(scaleanchor=xr, scaleratio=1, row=1, col=ci)
+            fig_cmp.update_xaxes(title_text="axial [m/s]", row=1, col=ci)
+            if ci == 1:
+                fig_cmp.update_yaxes(title_text="tangential [m/s]", row=1, col=ci)
+
+        fig_cmp.update_layout(
+            height=650, template="plotly_white", showlegend=False,
+            margin=dict(t=170),
+            title="Velocity triangles from radial equilibrium (hub / mean / tip)")
+        fig_cmp.write_html(f"radial_eq_outputs/velocity_triangles_compact_{torsion_law_2}-{torsion_law_3}_{plot_name_modifier}.html", auto_open=False)
+                                                                                           
     # ---- 7. Package outputs ---------------------------------------------------
     return dict(
         station2        = s2,                                                   # rotor inlet, per radial node

@@ -2,7 +2,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 
-
+# Only a little bit of AI slop...
 def bisect_argumented(f, lo, hi, argument, tol=1e-12):
     """Root of f on [lo, hi], given that f changes sign across the interval."""
     f_lo = f(lo, argument)
@@ -18,16 +18,29 @@ def bisect_argumented(f, lo, hi, argument, tol=1e-12):
             lo, f_lo = mid, f_mid
     return 0.5 * (lo + hi)
 
+
+# Beyond this point I'm proud to say there is zero percent AI slop. I needed it for my sanity :)
+
 def get_control_points(inlet_angle, outlet_angle, r_le, r_te, n_blades, radius, stagger, e_unguided, c_ax, inlet_wedge=15):
     # Define basic quantities
     s = 2 * np.pi * radius / n_blades # Pitch
-    c_theta = (c_ax - r_le - r_te) * np.tan(stagger * np.pi / 180) # Axial cord
+    c_theta = (c_ax - r_le - r_te) * np.tan(-stagger * np.pi / 180) # Axial cord
 
     # Switching deg to rad for calcs
     inlet_wedge_rad = inlet_wedge * np.pi / 180 
     inlet_angle_rad = inlet_angle * np.pi / 180 
     outlet_angle_rad = outlet_angle * np.pi / 180 
     e_unguided_rad = e_unguided * np.pi / 180 
+
+    # If the outlet angle is > inlet angle (more positive), then we are probably dealing with a stator, 
+    # so flip the angles to use the correct pressure surface logic and we'll flip 
+    # the control point y-coordinates later to orient the stator properly
+    flipped_modifier = np.array([[1],[1]]) # Making it have a y coordinate of 1 or -1 so I can just multiply and not have to add a whole if statement
+
+    if outlet_angle_rad > inlet_angle_rad:
+        inlet_angle_rad *= -1
+        outlet_angle_rad *= -1
+        flipped_modifier = np.array([[1],[-1]]) 
 
     # Define easy points
     # Centers
@@ -79,7 +92,23 @@ def get_control_points(inlet_angle, outlet_angle, r_le, r_te, n_blades, radius, 
 
     # Then run the bisection if we have unguided turning and extract values
     if e_unguided_rad != 0:
-        T = bisect_argumented(upper_surface_residual, 0, s * np.cos(outlet_angle_rad) - 2 * r_te, ship)
+        m_a = np.tan(np.pi / 2 + outlet_angle_rad) 
+        m_b = np.tan(outlet_angle_rad - e_unguided_rad)
+        
+        A_matrix = np.array([
+            [-m_a, 1],
+            [-m_b, 1]
+            ])
+    
+        b = np.array([
+            [te_next[1][0] - m_a * te_next[0][0]],
+            [te_1[1][0] - m_b * te_1[0][0]]
+            ])
+    
+        A_min = np.linalg.inv(A_matrix) @ b
+
+        T_min = np.linalg.norm(A_min - te_next)
+        T = bisect_argumented(upper_surface_residual, T_min + s * 0.0001, s * np.cos(outlet_angle_rad) - 2 * r_te, ship)
     else:
         T = s * np.cos(outlet_angle_rad) - 2 * r_te
 
@@ -106,16 +135,16 @@ def get_control_points(inlet_angle, outlet_angle, r_le, r_te, n_blades, radius, 
     D = np.linalg.inv(A_matrix) @ b
 
     return {
-        "le_1": le_1,
-        "le_2": le_2,
-        "te_1": te_1,
-        "te_2": te_2,
-        "te_next": te_next,
-        "te_center": te_center,
-        "A": A, 
-        "B": B, 
-        "C": C,
-        "D": D,
+        "le_1": le_1 * flipped_modifier,
+        "le_2": le_2 * flipped_modifier,
+        "te_1": te_1 * flipped_modifier,
+        "te_2": te_2 * flipped_modifier,
+        "te_next": te_next * flipped_modifier,
+        "te_center": te_center * flipped_modifier,
+        "A": A * flipped_modifier, 
+        "B": B * flipped_modifier, 
+        "C": C * flipped_modifier,
+        "D": D * flipped_modifier,
     }
 
 def upper_surface_residual(T, ship):
@@ -123,12 +152,21 @@ def upper_surface_residual(T, ship):
     control_points = throat_dependents(T, ship)
 
     # ALRIGHTTTT BEZIERS HERE WE GOOOO
-    # First, find curvatures
-    ss_leading_curvature = np.linalg.det(np.column_stack((2*(control_points["A"] - control_points["C"]), 2*(control_points["A"] - 2*control_points["C"] + ship["le_1"])))) / (np.linalg.norm(2*(control_points["A"] - control_points["C"])) ** 3)             
-    ss_trailing_curvature = np.linalg.det(np.column_stack((2*(ship["te_1"] - control_points["B"]), 2*(ship["te_1"] - 2*control_points["B"] + control_points["A"])))) / (np.linalg.norm(2*(ship["te_1"] - control_points["B"])) ** 3) 
+
+    # Leading curve, @ t=1
+    lc_prime = 2 * (control_points["A"] - control_points["C"])
+    lc_primeprime = 2 * (control_points["A"] - 2 * control_points["C"] + ship["le_1"])
+
+    leading_curvature = np.linalg.det(np.column_stack((lc_prime, lc_primeprime))) / (np.linalg.norm(lc_prime) ** 3)
+
+    # Trailing curve, @ t=0
+    tc_prime = 2 * (control_points["B"] - control_points["A"])
+    tc_primeprime = 2 * (ship["te_1"] - 2 * control_points["B"] + control_points["A"])
+
+    trailing_curvature = np.linalg.det(np.column_stack((tc_prime, tc_primeprime))) / (np.linalg.norm(tc_prime) ** 3)
 
     # Take difference and return as residual
-    return ss_leading_curvature - ss_trailing_curvature
+    return leading_curvature - trailing_curvature
 
 def throat_dependents(T, ship):
     # Throat point
@@ -171,7 +209,7 @@ def throat_dependents(T, ship):
 
     return {"A": A, "B": B, "C": C}
 
-def plot_airfoil(control_points):
+def plot_airfoil(control_points, plot_name_modifier=""):
     # Unpack control points
     le_1 = control_points["le_1"]
     le_2 = control_points["le_2"]
@@ -223,7 +261,9 @@ def plot_airfoil(control_points):
     # Pressure surface Bezier and another pressure surface shifted to the next blade to see passage. Also include LE and TE for extra awesomeness
     s = np.linalg.norm(te_next - te_2)
     psb = D + ((1 - t) ** 2) * (le_2 - D) + (t ** 2) * (te_2 - D)
-    next_psb = np.column_stack((le_arc + np.array([[0],[s]]), (D + ((1 - t) ** 2) * (le_2 - D) + (t ** 2) * (te_2 - D)) + np.array([[0],[s]]), te_arc + np.array([[0],[s]])))
+
+    flipped_modifier = (te_next[1][0] - te_2[1][0]) / s # Similar thing as done in the control point finder, so we can put the next PS in the right place
+    next_psb = np.column_stack((le_arc + np.array([[0],[s * flipped_modifier]]), (D + ((1 - t) ** 2) * (le_2 - D) + (t ** 2) * (te_2 - D)) + np.array([[0],[s * flipped_modifier]]), te_arc + np.array([[0],[s * flipped_modifier]])))
 
     fig.add_trace(go.Scatter(x=psb[0], y=psb[1], mode="lines", name="Pressure surface Bezier"))
     fig.add_trace(go.Scatter(x=next_psb[0], y=next_psb[1], mode="lines", line=dict(color='rgba(60, 179, 113, 0.75)'), name="Next pressure surface Bezier"))
@@ -237,8 +277,8 @@ def plot_airfoil(control_points):
     # Keep X and Y axes scaled equally
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
 
-    fig.write_html(f"airfoil_test.html", auto_open=True)
+    fig.write_html(f"airfoil_outputs/airfoil_{plot_name_modifier}.html", auto_open=True)
 
 
-# c = get_control_points(60, -70, 2, 0.75, 20, 100, -40, 10, 25)
+# c = get_control_points(-60, 70, 2, 0.75, 20, 100, 40, 8, 25)
 # plot_airfoil(c)
