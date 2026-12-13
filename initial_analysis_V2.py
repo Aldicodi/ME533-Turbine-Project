@@ -82,14 +82,16 @@ def initial_design_analysis(
         # Choke limits
         r_mean_choke = np.sqrt(A_star / (2.0 * np.pi * blade_scaling_factors * throat_to_pitch_ratio))
         for i, S in enumerate(blade_scaling_factors):
+            HtTR = (1 - S/2) / (1 + S/2)
             plt.axhline(y=r_mean_choke[i], color='black', linestyle=choke_styles[i], linewidth=1.0,
-                        label=f'Choke limit ($S$={S:.3f})')
+                        label=f'Choke limit (hub-to-tip ratio={HtTR:.2f})')
 
         # AN2 limits
         for i, S in enumerate(blade_scaling_factors):
+            HtTR = (1 - S/2) / (1 + S/2)
             r_mean_AN2 = (1 / N_range) * np.sqrt(AN2_max / (2.0 * np.pi * S))
             plt.plot(N_range, r_mean_AN2, color='black', linestyle=S_styles[i], linewidth=1.0,
-                    label=f'$AN^2$ limit ($S$={S:.3f})')
+                    label=f'$AN^2$ limit (hub-to-tip ratio={HtTR:.2f})')
 
         # Blade speed limit
         r_mean_u = u_mean_max / omega_range
