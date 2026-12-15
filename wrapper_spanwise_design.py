@@ -175,13 +175,13 @@ if __name__ == "__main__":
         40)
 
     # Plot all (pretty pics)
-    #plot_airfoil(hub_stator_control_points, "stator_hub")
-    #plot_airfoil(meanline_stator_control_points, "stator_meanline")
-    #plot_airfoil(tip_stator_control_points, "stator_tip")
-#
-    #plot_airfoil(hub_rotor_control_points, "rotor_hub")
-    #plot_airfoil(meanline_rotor_control_points, "rotor_meanline")    
-    #plot_airfoil(tip_rotor_control_points, "rotor_tip")
+    plot_airfoil(hub_stator_control_points, "stator_hub")
+    plot_airfoil(meanline_stator_control_points, "stator_meanline")
+    plot_airfoil(tip_stator_control_points, "stator_tip")
+    
+    plot_airfoil(hub_rotor_control_points, "rotor_hub")
+    plot_airfoil(meanline_rotor_control_points, "rotor_meanline")    
+    plot_airfoil(tip_rotor_control_points, "rotor_tip")
 
     # Some sanity checks
     #print(sol["R2"])
@@ -191,35 +191,37 @@ if __name__ == "__main__":
 
 
     # Now generate the 2D domains (note that CADQuery spits out files in mm)
-    #face_rotor_hub, edges_meanline, camber_meanline = make_domain(hub_rotor_control_points, 1, 1)
+    face_rotor_hub, edges_meanline, camber_meanline = make_domain(hub_rotor_control_points, 1, 1)
     face_rotor_meanline, edges_meanline, camber_meanline = make_domain(meanline_rotor_control_points, 1, 1)
-    #face_rotor_tip, edges_meanline, camber_meanline = make_domain(tip_rotor_control_points, 1, 1)
-    #face_stator_hub, edges_meanline, camber_meanline = make_domain(hub_stator_control_points, 1, 1)
+    face_rotor_tip, edges_meanline, camber_meanline = make_domain(tip_rotor_control_points, 1, 1)
+    face_stator_hub, edges_meanline, camber_meanline = make_domain(hub_stator_control_points, 1, 1)
     face_stator_meanline, edges_meanline, camber_meanline = make_domain(meanline_stator_control_points, 1, 1)
-    #face_stator_tip, edges_meanline, camber_meanline = make_domain(tip_stator_control_points, 1, 1)
+    face_stator_tip, edges_meanline, camber_meanline = make_domain(tip_stator_control_points, 1, 1)
 
     show(face_stator_meanline)
     show(face_rotor_meanline)
 
-    #export_domain(face_rotor_hub, "CFD_domains/rotor_hub.step")
-    #export_domain(face_rotor_meanline, "CFD_domains/rotor_meanline.step")
-    #export_domain(face_rotor_tip, "CFD_domains/rotor_tip.step")
-    #export_domain(face_stator_hub, "CFD_domains/stator_hub.step")
-    #export_domain(face_stator_meanline, "CFD_domains/stator_meanline.step")
-    #export_domain(face_stator_tip, "CFD_domains/stator_tip.step")
+    export_domain(face_rotor_hub, "CFD_domains/rotor_hub.step")
+    export_domain(face_rotor_meanline, "CFD_domains/rotor_meanline.step")
+    export_domain(face_rotor_tip, "CFD_domains/rotor_tip.step")
+    export_domain(face_stator_hub, "CFD_domains/stator_hub.step")
+    export_domain(face_stator_meanline, "CFD_domains/stator_meanline.step")
+    export_domain(face_stator_tip, "CFD_domains/stator_tip.step")
 
-    #solid_stator, wires_stator = make_blade_3d([hub_stator_control_points, meanline_stator_control_points, tip_stator_control_points],
-    #                                           [spanwise["station2"]["r"][0], sol["R2"], spanwise["station2"]["r"][100]],
-    #                                           n_blades=BLADES["stator_N"])
-    #solid_rotor, wires_rotor = make_blade_3d([hub_rotor_control_points, meanline_rotor_control_points, tip_rotor_control_points],
-    #                                           [spanwise["station3"]["r"][0], sol["R3"], spanwise["station3"]["r"][100]],
-    #                                           n_blades=BLADES["rotor_N"])
-    #
-    #show(solid_stator)
-    #show(solid_rotor)
-    #export_blade(solid_stator, "CFD_domains/stator_vane.step")
-    #export_blade(solid_rotor, "CFD_domains/rotor_blade.step")
+    solid_stator, wires_stator = make_blade_3d([hub_stator_control_points, meanline_stator_control_points, tip_stator_control_points],
+                                               [spanwise["station2"]["r"][0], sol["R2"], spanwise["station2"]["r"][100]],
+                                               n_blades=BLADES["stator_N"])
+    solid_rotor, wires_rotor = make_blade_3d([hub_rotor_control_points, meanline_rotor_control_points, tip_rotor_control_points],
+                                               [spanwise["station3"]["r"][0], sol["R3"], spanwise["station3"]["r"][100]],
+                                               n_blades=BLADES["rotor_N"])
+    
+    show(solid_stator)
+    show(solid_rotor)
+    export_blade(solid_stator, "CFD_domains/stator_vane.step")
+    export_blade(solid_rotor, "CFD_domains/rotor_blade.step")
 
+
+# Scratchpad for generating paper quantities
     gas = ct.Solution("air.yaml")
 
     p01=2e6
