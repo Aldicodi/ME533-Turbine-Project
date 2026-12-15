@@ -274,11 +274,12 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
     if plot_results == True:
         # ---- 6. Plot: velocity triangles at hub / mean / tip ---------------------
         # Axes: x = axial, y = tangential (positive = direction of blade motion).
-        # Each triangle has its vertices at:
-        #     A = (0, 0)            origin
-        #     B = (0, u)            tip of the blade-speed vector      A -> B  : u
-        #     C = (vx, v_theta)     tip of the absolute velocity       A -> C  : v
-        # and the relative velocity closes the triangle,               B -> C  : w = v - u
+        # v and w share a common root; u closes the triangle between their tips:
+        #     A = (0, 0)              common origin of v and w
+        #     B = (vx, w_theta)       tip of the relative velocity       A -> B  : w
+        #     C = (vx, v_theta)       tip of the absolute velocity       A -> C  : v
+        # with w_theta = v_theta - u, and the blade speed joins the tips  B -> C  : u
+        # so that v = w + u, with u drawn on the right-hand side of the triangle.
         rows = [("Station 2 (rotor inlet)", s2), ("Station 3 (rotor exit)", s3)]
         titles = [f"{nm}, {lab}<br>"
                   f"α={s['alpha'][i]:.1f}°  β={s['beta'][i]:.1f}°  "
@@ -286,10 +287,10 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
                   for nm, s in rows for i, lab in sel]
         fig_tri = make_subplots(rows=2, cols=3, subplot_titles=titles,
                                 horizontal_spacing=0.07, vertical_spacing=0.20)
-    
+
         COL = {"v": "royalblue", "u": "gray", "w": "crimson"}
-    
-        def add_arrow(idx, x0, y0, x1, y1, color, label):
+
+        def add_arrow(idx, x0, y0, x1, y1, color, label, xshift=0, yshift=10, xanchor="center"):
             """Arrow in DATA coordinates of subplot number `idx` (row-major, 1-based)."""
             ax_id = "" if idx == 1 else str(idx)
             xr, yr = f"x{ax_id}", f"y{ax_id}"
@@ -298,17 +299,21 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
                                    arrowhead=2, arrowsize=1.1, arrowwidth=2, arrowcolor=color)
             fig_tri.add_annotation(x=(x0 + x1) / 2, y=(y0 + y1) / 2, xref=xr, yref=yr,
                                    text=f"<b>{label}</b>", showarrow=False,
-                                   font=dict(color=color, size=13), yshift=10)
-    
+                                   font=dict(color=color, size=13),
+                                   xshift=xshift, yshift=yshift, xanchor=xanchor)
+
         for ri, (nm, s) in enumerate(rows, start=1):
             for ci, (i, lab) in enumerate(sel, start=1):
                 idx = (ri - 1) * 3 + ci
                 vx_, vt_, u_ = s["vx"][i], s["vt"][i], s["u"][i]
+                wt_ = vt_ - u_                                   # relative tangential velocity
                 add_arrow(idx, 0, 0, vx_, vt_, COL["v"], f"v = {s['v'][i]:.0f}")
-                add_arrow(idx, 0, 0, 0,   u_,  COL["u"], f"u = {u_:.0f}")
-                add_arrow(idx, 0, u_, vx_, vt_, COL["w"], f"w = {s['w'][i]:.0f}")
+                add_arrow(idx, 0, 0, vx_, wt_, COL["w"], f"w = {s['w'][i]:.0f}")
+                # u is vertical at x = vx: put its label to the right of the arrow
+                add_arrow(idx, vx_, wt_, vx_, vt_, COL["u"], f"u = {u_:.0f}",
+                          xshift=6, yshift=0, xanchor="left")
                 # Invisible markers: annotations do not affect autorange, these do.
-                fig_tri.add_trace(go.Scatter(x=[0, 0, vx_], y=[0, u_, vt_], mode="markers",
+                fig_tri.add_trace(go.Scatter(x=[0, vx_, vx_], y=[0, wt_, vt_], mode="markers",
                                              marker=dict(size=3, color="black"),
                                              showlegend=False, hoverinfo="skip"),
                                   row=ri, col=ci)
@@ -317,16 +322,16 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
                 fig_tri.update_xaxes(title_text="axial [m/s]", row=ri, col=ci)
                 if ci == 1:
                     fig_tri.update_yaxes(title_text="tangential [m/s]", row=ri, col=ci)
-    
+
         fig_tri.update_layout(
             height=850, template="plotly_white", showlegend=False,
             title=(f"Velocity triangles from radial equilibrium - "
                    f"swirl: station 2 = {torsion_law_2}, station 3 = {torsion_law_3}"))
         fig_tri.write_html(f"radial_eq_outputs/velocity_triangles_hub_mean_tip_{torsion_law_2}-{torsion_law_3}_{plot_name_modifier}.html", auto_open=False)
 
-    # ---- 6b. Compact plot: hub / mean / tip overlaid, one tile per station ---
-        # Same vertex convention as above:  A=(0,0), B=(0,u), C=(vx, v_theta)
-        #   A -> B : u,   A -> C : v,   B -> C : w = v - u
+        # ---- 6b. Compact plot: hub / mean / tip overlaid, one tile per station ---
+        # Same vertex convention as above:  A=(0,0), B=(vx, w_theta), C=(vx, v_theta)
+        #   A -> C : v,   A -> B : w,   B -> C : u   (v = w + u)
         # The meanline is drawn opaque with magnitudes. Hub and tip are drawn
         # semi-transparent and get a small tag at their C vertex.
         RGB = {"v": (65, 105, 225), "u": (128, 128, 128), "w": (220, 20, 60)}
@@ -348,7 +353,8 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
         for ann in fig_cmp.layout.annotations:          # only subplot titles exist here
             ann.font = dict(size=11)
 
-        def add_arrow_c(col, x0, y0, x1, y1, color, width, label=None, label_color=None):
+        def add_arrow_c(col, x0, y0, x1, y1, color, width, label=None, label_color=None,
+                        xshift=0, yshift=10, xanchor="center"):
             """Arrow in DATA coordinates of tile `col` (1 or 2)."""
             ax_id = "" if col == 1 else str(col)
             xr, yr = f"x{ax_id}", f"y{ax_id}"
@@ -360,7 +366,7 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
                 fig_cmp.add_annotation(x=(x0 + x1) / 2, y=(y0 + y1) / 2, xref=xr, yref=yr,
                                        text=f"<b>{label}</b>", showarrow=False,
                                        font=dict(color=label_color or color, size=13),
-                                       yshift=10)
+                                       xshift=xshift, yshift=yshift, xanchor=xanchor)
 
         for ci, (nm, s) in enumerate(rows, start=1):
             ax_id = "" if ci == 1 else str(ci)
@@ -370,25 +376,33 @@ def stack_stage_profile(meanline, torsion_law_2, torsion_law_3, plot_results=Fal
             for k in order:
                 i, lab = sel[k]
                 vx_, vt_, u_ = s["vx"][i], s["vt"][i], s["u"][i]
+                wt_ = vt_ - u_                               # relative tangential velocity
                 is_mean = (k == mean_k)
                 a  = 1.0 if is_mean else ALPHA_SPAN
                 lw = 2.0 if is_mean else 1.5
 
                 add_arrow_c(ci, 0, 0, vx_, vt_, rgba("v", a), lw,
                             f"v = {s['v'][i]:.0f}" if is_mean else None)
-                add_arrow_c(ci, 0, 0, 0, u_, rgba("u", a), lw,
-                            f"u = {u_:.0f}" if is_mean else None)
-                add_arrow_c(ci, 0, u_, vx_, vt_, rgba("w", a), lw,
+                add_arrow_c(ci, 0, 0, vx_, wt_, rgba("w", a), lw,
                             f"w = {s['w'][i]:.0f}" if is_mean else None)
+                add_arrow_c(ci, vx_, wt_, vx_, vt_, rgba("u", a), lw,
+                            f"u = {u_:.0f}" if is_mean else None,
+                            xshift=6, yshift=0, xanchor="left")
 
                 if not is_mean:
                     # small, unobtrusive hub/tip tag next to the C vertex
                     fig_cmp.add_annotation(x=vx_, y=vt_, xref=xr, yref=yr, text=lab,
                                            showarrow=False, xanchor="left", xshift=6,
                                            font=dict(size=10, color="rgba(90,90,90,0.75)"))
+                    # hub/mean/tip tag at the lower corner B = (vx, w_theta), where w meets u
+                    fig_cmp.add_annotation(x=vx_, y=wt_, xref=xr, yref=yr, text=lab,
+                                           showarrow=False, xanchor="left", yanchor="top",
+                                           xshift=6, yshift=-2,
+                                           font=dict(size=10, color="rgba(40,40,40,0.95)" if is_mean
+                                                     else "rgba(90,90,90,0.75)"))
 
                 # Invisible-ish markers so autorange includes every vertex
-                fig_cmp.add_trace(go.Scatter(x=[0, 0, vx_], y=[0, u_, vt_], mode="markers",
+                fig_cmp.add_trace(go.Scatter(x=[0, vx_, vx_], y=[0, wt_, vt_], mode="markers",
                                              marker=dict(size=3, color="black", opacity=a),
                                              showlegend=False, hoverinfo="skip"),
                                   row=1, col=ci)

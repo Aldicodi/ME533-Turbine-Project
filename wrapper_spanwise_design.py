@@ -12,7 +12,7 @@ from airfoil_generation_package import get_control_points, plot_airfoil
 
 from cfd_analysis_package import make_domain, export_domain, make_blade_3d, export_blade
 
-from CFD_Post import mis_distribution, plot_mis
+from CFD_Post import mis_distribution, plot_mis, yplus_distribution, plot_yplus
 
 
 # Must be identical to the BLADES dict used in the sweep
@@ -178,7 +178,7 @@ if __name__ == "__main__":
     #plot_airfoil(hub_stator_control_points, "stator_hub")
     #plot_airfoil(meanline_stator_control_points, "stator_meanline")
     #plot_airfoil(tip_stator_control_points, "stator_tip")
-
+#
     #plot_airfoil(hub_rotor_control_points, "rotor_hub")
     #plot_airfoil(meanline_rotor_control_points, "rotor_meanline")    
     #plot_airfoil(tip_rotor_control_points, "rotor_tip")
@@ -192,11 +192,14 @@ if __name__ == "__main__":
 
     # Now generate the 2D domains (note that CADQuery spits out files in mm)
     #face_rotor_hub, edges_meanline, camber_meanline = make_domain(hub_rotor_control_points, 1, 1)
-    #face_rotor_meanline, edges_meanline, camber_meanline = make_domain(meanline_rotor_control_points, 1, 1)
+    face_rotor_meanline, edges_meanline, camber_meanline = make_domain(meanline_rotor_control_points, 1, 1)
     #face_rotor_tip, edges_meanline, camber_meanline = make_domain(tip_rotor_control_points, 1, 1)
     #face_stator_hub, edges_meanline, camber_meanline = make_domain(hub_stator_control_points, 1, 1)
-    #face_stator_meanline, edges_meanline, camber_meanline = make_domain(meanline_stator_control_points, 1, 1)
+    face_stator_meanline, edges_meanline, camber_meanline = make_domain(meanline_stator_control_points, 1, 1)
     #face_stator_tip, edges_meanline, camber_meanline = make_domain(tip_stator_control_points, 1, 1)
+
+    show(face_stator_meanline)
+    show(face_rotor_meanline)
 
     #export_domain(face_rotor_hub, "CFD_domains/rotor_hub.step")
     #export_domain(face_rotor_meanline, "CFD_domains/rotor_meanline.step")
@@ -232,3 +235,9 @@ if __name__ == "__main__":
     res = mis_distribution("C:/Users/aldic/Downloads/fr_pressure_distro_rotor", meanline_rotor_control_points, 0.001, 0.0005,
                        gas, p0=p01, T0=T01, axial=True)
     plot_mis({"Rotor meanline": res}, "cfd_post_outputs/mis_rotor.html", axial=True)
+
+    yp = yplus_distribution("C:/Users/aldic/Downloads/rotor_yplus.csv", meanline_rotor_control_points)
+    plot_yplus({"rotor mean": yp}, "cfd_post_outputs/yplus_rotor.html")
+
+    yp = yplus_distribution("C:/Users/aldic/Downloads/stator_yplus.csv", meanline_stator_control_points)
+    plot_yplus({"stator mean": yp}, "cfd_post_outputs/yplus_stator.html")

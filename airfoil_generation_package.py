@@ -277,6 +277,7 @@ def plot_airfoil(control_points, plot_name_modifier=""):
     # Keep X and Y axes scaled equally
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
 
+    fig.update_layout(template="plotly_white")
     fig.write_html(f"airfoil_outputs/airfoil_{plot_name_modifier}.html", auto_open=True)
 
 

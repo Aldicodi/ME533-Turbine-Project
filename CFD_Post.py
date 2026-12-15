@@ -161,3 +161,104 @@ def plot_mis(results, path_html=None, axial=False):
     if path_html:
         fig.write_html(path_html)
     return fig
+
+def yplus_distribution(path, cp, x_axis="surface", field="y-plus"):
+    """
+    Wall y+ along each side, ordered LE -> TE. Returns {"ss": (x, yplus), "ps": (x, yplus)}.
+    x_axis: "surface" (s/s_side), "chord" (x/c) or "axial" (x/c_ax), as in mis_distribution.
+    """
+    x, y, yp = read_fluent_ascii(path, field=field)
+    is_ss, s_pos, s_tot, _ = locate_on_surface(x, y, cp)
+
+    if x_axis == "surface":
+        xv = s_pos / s_tot
+    else:
+        xv = chord_coordinate(x, y, cp, axial=(x_axis == "axial"))
+
+    out = {}
+    for name, mask in (("ss", is_ss), ("ps", ~is_ss)):
+        order = np.argsort(s_pos[mask])
+        out[name] = (xv[mask][order], yp[mask][order])
+    return out
+
+
+def plot_yplus(results, path_html=None, x_axis="surface", target=1.0):
+    """results: {label: yplus_distribution(...)}. Log y axis, dotted line at the target y+."""
+    fig = go.Figure()
+    for label, r in results.items():
+        for side, dash in (("ss", "solid"), ("ps", "dash")):
+            xv, yp = r[side]
+            fig.add_trace(go.Scatter(x=xv, y=yp, mode="lines", line=dict(dash=dash),
+                                     name=f"{label} {side.upper()}"))
+    fig.add_hline(y=target, line=dict(dash="dot", color="gray"),
+                  annotation_text=f"y+ = {target:g}")
+    titles = {"chord": "x/c", "axial": "x/c<sub>ax</sub>", "surface": "s/s<sub>side</sub>"}
+    fig.update_layout(xaxis_title=titles[x_axis], yaxis_title="y<sup>+</sup>",
+                      yaxis_type="log", template="plotly_white")
+    if path_html:
+        fig.write_html(path_html)
+    return fig
+
+
+def _surface_paths(cp, n=1500):
+    """
+    Suction and pressure sides as ordered polylines, LE -> TE, each including its half of
+    the LE and TE arcs (split at the arc midpoints). Returns, per side, the points, the
+    cumulative arc length at each point, and a mask marking the arc portions.
+    """
+    le_c = cp.get("le_center", np.zeros((2, 1)))
+    le_arc = _arc(le_c, cp["le_2"], cp["le_1"], cp["C"], n)               # le_2 -> nose -> le_1
+    te_arc = _arc(cp["te_center"], cp["te_2"], cp["te_1"], cp["B"], n)    # te_2 -> tail -> te_1
+    h_le, h_te = len(le_arc) // 2, len(te_arc) // 2
+
+    pieces = {
+        "ss": [(le_arc[h_le:], True),                          # nose -> le_1
+               (_qbez(cp["le_1"], cp["C"], cp["A"], n), False),
+               (_qbez(cp["A"], cp["B"], cp["te_1"], n), False),
+               (te_arc[h_te:][::-1], True)],                   # te_1 -> tail
+        "ps": [(le_arc[:h_le + 1][::-1], True),                # nose -> le_2
+               (_qbez(cp["le_2"], cp["D"], cp["te_2"], n), False),
+               (te_arc[:h_te + 1], True)],                     # te_2 -> tail
+    }
+    paths = {}
+    for side, parts in pieces.items():
+        pts = np.vstack([p for p, _ in parts])
+        arc = np.concatenate([np.full(len(p), is_arc) for p, is_arc in parts])
+        s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+        paths[side] = (pts, s, arc)
+    return paths
+
+
+def locate_on_surface(x, y, cp):
+    """
+    For each wall point: which side it is on (True = suction), its arc length along that
+    side from the LE nose, the side's total length, and whether it sits on an LE/TE arc.
+
+    Points go to whichever side's curve they are nearest, so this works for mirrored
+    (stator) profiles, for pressure sides that cross the chord line, and for highly
+    cambered blades whose suction side runs backwards along the chord near the LE.
+    """
+    P = np.column_stack([x, y])
+    best = {}
+    for side, (pts, s, arc) in _surface_paths(cp).items():
+        d = np.linalg.norm(P[:, None, :] - pts[None, :, :], axis=2)
+        i = np.argmin(d, axis=1)
+        best[side] = (d[np.arange(len(P)), i], s[i], s[-1], arc[i])
+    is_ss = best["ss"][0] < best["ps"][0]
+    pick = lambda k: np.where(is_ss, best["ss"][k], best["ps"][k])
+    return is_ss, pick(1), pick(2), pick(3).astype(bool)
+
+def _arc(center, p_from, p_to, p_next, n):
+    """
+    Points on the circle about `center` from p_from to p_to, going the way that continues
+    smoothly into p_next after p_to (same rule as the CAD side, so it is mirror-safe).
+    """
+    c = _pt(center)
+    a, b = _pt(p_from) - c, _pt(p_to) - c
+    r = np.linalg.norm(b)
+    out = _pt(p_next) - _pt(p_to)
+    sense = np.sign(b[0] * out[1] - b[1] * out[0])
+    ang_a, ang_b = np.arctan2(a[1], a[0]), np.arctan2(b[1], b[0])
+    sweep = (ang_b - ang_a) % (2 * np.pi) if sense > 0 else -((ang_a - ang_b) % (2 * np.pi))
+    ang = ang_a + sweep * np.linspace(0, 1, n)
+    return c + r * np.column_stack([np.cos(ang), np.sin(ang)])
